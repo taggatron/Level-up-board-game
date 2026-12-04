@@ -5,10 +5,26 @@ import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
 import { GameScene } from './GameScene';
 import { Loader2, Plus, LogIn, Bot, User as UserIcon, Minimize2, Maximize2, Trash2 } from 'lucide-react';
 
-import { BIOLOGY_QUESTIONS, PHYSICS_QUESTIONS } from './questions';
+import {
+  BIOLOGY_QUESTIONS,
+  PHYSICS_QUESTIONS,
+  CHEMISTRY_C1_QUESTIONS,
+  CHEMISTRY_C2_QUESTIONS,
+  CHEMISTRY_C1_C2_QUESTIONS
+} from './questions';
+
+const QUESTION_SETS = {
+  biology: BIOLOGY_QUESTIONS,
+  physics: PHYSICS_QUESTIONS,
+  chemistry_c1_c2: CHEMISTRY_C1_C2_QUESTIONS,
+  chemistry_c1: CHEMISTRY_C1_QUESTIONS,
+  chemistry_c2: CHEMISTRY_C2_QUESTIONS
+} as const;
+
+type QuestionSetKey = keyof typeof QUESTION_SETS;
 
 export default function App() {
-  const [questionSet, setQuestionSet] = useState('biology');
+  const [questionSet, setQuestionSet] = useState<QuestionSetKey>('biology');
   const [user, setUser] = useState<User | null>(null);
   const [userName, setUserName] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -172,11 +188,14 @@ export default function App() {
           {user && ['danieltagg@googlemail.com', 'danielptagg@gmail.com', 'danieltagg@googlemai.com', 'danielptagg@googlemail.com'].includes(user.email || '') && (
             <select 
               value={questionSet} 
-              onChange={(e) => setQuestionSet(e.target.value)}
+              onChange={(e) => setQuestionSet(e.target.value as QuestionSetKey)}
               className="border-2 border-[#2C3E50] rounded-lg px-2 py-1 text-xs sm:text-sm font-bold bg-[#FFE66D] text-[#2C3E50]"
             >
               <option value="biology">Biology (Orig)</option>
               <option value="physics">Physics (P2)</option>
+              <option value="chemistry_c1_c2">Chemistry (C1 & C2 Foundation)</option>
+              <option value="chemistry_c1">Chemistry (C1 Particles)</option>
+              <option value="chemistry_c2">Chemistry (C2 Mixtures & Bonding)</option>
             </select>
           )}
           <div className="text-xs sm:text-sm font-bold text-[#2C3E50] bg-[#FFE66D] border-2 border-[#2C3E50] px-3 sm:px-4 py-1.5 sm:py-2 rounded-full shadow-[2px_2px_0px_#2C3E50] flex items-center gap-1.5 sm:gap-2">
@@ -188,7 +207,7 @@ export default function App() {
 
       <main className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 flex flex-col relative z-10">
         {currentGameId ? (
-          <GameRoom gameId={currentGameId} user={user} userName={userName} onLeave={() => { setCurrentGameId(null); window.location.hash = ''; }} questions={questionSet === 'biology' ? BIOLOGY_QUESTIONS : PHYSICS_QUESTIONS} />
+          <GameRoom gameId={currentGameId} user={user} userName={userName} onLeave={() => { setCurrentGameId(null); window.location.hash = ''; }} questions={QUESTION_SETS[questionSet]} />
         ) : (
           <Lobby onCreate={handleCreateGame} onJoin={joinGame} user={user} />
         )}
