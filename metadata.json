@@ -1,0 +1,6 @@
+{
+  "name": "3D Multiplayer Board Game",
+  "description": "Multiplayer 3D turn-based board game played on a table.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

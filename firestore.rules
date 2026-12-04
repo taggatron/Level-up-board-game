@@ -1,0 +1,110 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+
+    function isGameValid(data) {
+      return data.keys().hasAll(['id', 'status', 'players', 'turn', 'board', 'winner', 'createdAt', 'updatedAt', 'playerNames']) 
+        && data.id is string && data.id.size() <= 128
+        && data.status is string && data.status in ['waiting', 'playing', 'finished']
+        && data.players is list && data.players.size() <= 2 
+        && (data.players.size() > 0 ? data.players[0] is string : true)
+        && data.turn is string && data.turn.size() <= 128
+        && data.board is list && data.board.size() == 2 
+        && data.winner is string && data.winner.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.playerNames is map;
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() 
+        && request.auth.uid == userId
+        && incoming().keys().hasAll(['name', 'updatedAt'])
+        && incoming().name is string
+        && incoming().name.size() > 0
+        && incoming().name.size() <= 50;
+    }
+
+    match /games/{gameId} {
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && isValidId(gameId)
+        && isGameValid(incoming())
+        && incoming().players.size() == 1
+        && incoming().players[0] == request.auth.uid
+        && incoming().status == 'waiting'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(gameId)
+        && isGameValid(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().id == existing().id
+        && (
+          (existing().status != 'finished'
+          && (
+            // Join Game (Human)
+            (existing().status == 'waiting' 
+              && incoming().status == 'playing' 
+              && incoming().players.size() == 2 
+              && incoming().players[1] == request.auth.uid 
+              && incoming().players[0] == existing().players[0]
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'players', 'playerNames', 'updatedAt']))
+            ||
+            // Join Game (Bot)
+            (existing().status == 'waiting' 
+              && incoming().status == 'playing' 
+              && incoming().players.size() == 2 
+              && incoming().players[1].matches('^bot_.*') 
+              && incoming().players[0] == request.auth.uid
+              && incoming().players[0] == existing().players[0]
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'players', 'playerNames', 'updatedAt']))
+            ||
+            // Game State Updates
+            (existing().status == 'playing' 
+              && incoming().status == 'playing' 
+              && existing().players.hasAny([request.auth.uid])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['board', 'turn', 'turnCount', 'updatedAt', 'bonuses', 'slopes', 'activeEffects', 'botBonusAnswered', 'extraSteps', 'lastEarnedBonus']))
+            ||
+            // End Game
+            (existing().status == 'playing' 
+              && incoming().status == 'finished' 
+              && existing().players.hasAny([request.auth.uid])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['board', 'turn', 'turnCount', 'status', 'winner', 'updatedAt', 'bonuses', 'slopes', 'activeEffects', 'botBonusAnswered', 'extraSteps', 'lastEarnedBonus']))
+          ))
+          ||
+          // Restart Game (Host only)
+          (existing().status == 'finished'
+            && incoming().status == 'playing'
+            && request.auth.uid == existing().players[0]
+            && incoming().board[0] == 0
+            && incoming().board[1] == 0
+            && incoming().diff(existing()).affectedKeys().hasOnly(['board', 'turn', 'turnCount', 'status', 'winner', 'updatedAt', 'bonuses', 'slopes', 'activeEffects', 'botBonusAnswered', 'extraSteps', 'lastEarnedBonus'])
+          )
+        );
+
+      allow delete: if isSignedIn() && (
+        request.auth.token.email == 'danieltagg@googlemai.com' ||
+        request.auth.token.email == 'danielptagg@gmail.com' ||
+        request.auth.token.email == 'danieltagg@googlemail.com' ||
+        request.auth.token.email == 'danielptagg@googlemail.com'
+      );
+    }
+  }
+}
+

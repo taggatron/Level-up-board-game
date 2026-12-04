@@ -1,0 +1,38 @@
+{
+  "entities": {
+    "Game": {
+      "title": "Game",
+      "description": "A multiplayer board game session",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "The unique game ID" },
+        "status": { "type": "string", "enum": ["waiting", "playing", "finished"] },
+        "players": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "List of player IDs (max 2)"
+        },
+        "turn": { "type": "string" },
+        "board": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "The board state, 16 cells. 0 = empty, 1 = player1, 2 = player2"
+        },
+        "winner": { "type": "string" },
+        "lastEarnedBonus": {
+          "type": "object",
+          "description": "The last earned bonus per player UID to ensure no consecutive duplicates"
+        },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "status", "players", "turn", "board", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/games/{gameId}": {
+      "schema": { "$ref": "#/entities/Game" },
+      "description": "The active game sessions"
+    }
+  }
+}
