@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, Suspense } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls, ContactShadows, useTexture, RoundedBox, Trail } from '@react-three/drei';
+import { OrbitControls, useTexture, RoundedBox, Trail } from '@react-three/drei';
 import * as THREE from 'three';
 import { MoveRight, RotateCcw, Home, Sun, Moon, Gem, Sparkles, Lock, Check, Star } from 'lucide-react';
 import confetti from 'canvas-confetti';
@@ -137,14 +137,15 @@ function DeskMaterial() {
   return (
     <meshPhysicalMaterial
       map={diff}
+      color="#F2E4D4"
       bumpMap={disp}
-      bumpScale={0.008}
+      bumpScale={0.012}
       roughnessMap={rough}
       roughness={0.86}
       metalness={0.0}
-      clearcoat={0.1}
-      clearcoatRoughness={0.72}
-      envMapIntensity={0.55}
+      clearcoat={0.0}
+      specularIntensity={0.22}
+      envMapIntensity={0.36}
     />
   );
 }
@@ -582,9 +583,10 @@ export function GameScene({
   return (
     <div
       id="game-scene-viewport"
-      className={`absolute inset-0 font-body select-none transition-colors duration-500 ${
-        isLightTheme ? 'bg-[#EEF6F8]' : isObsidian ? 'bg-[#090D14]' : 'bg-[#0C1522]'
-      }`}
+      className="absolute inset-0 font-body select-none transition-colors duration-500"
+      style={{
+        background: `radial-gradient(ellipse 75% 65% at 50% 44%, ${deckTheme.skyCenter} 0%, ${deckTheme.skyMid} 52%, ${deckTheme.skyCorner} 100%)`,
+      }}
     >
       <Canvas
         shadows={{ type: THREE.PCFShadowMap }}
@@ -594,51 +596,97 @@ export function GameScene({
       >
         <Suspense fallback={null}>
           <IntroCameraAnimation setIsIntroDone={setIntroDone} />
-          <color attach="background" args={[deckTheme.skyMid]} />
+          <color attach="background" args={[deckTheme.skyCorner]} />
           <fog
             attach="fog"
-            args={isObsidian ? [deckTheme.fog, 12, 32] : [deckTheme.fog, 24, 58]}
+            args={isObsidian ? [deckTheme.fog, 16, 40] : [deckTheme.fog, 26, 62]}
           />
 
           <ProceduralSkyDome deckTheme={deckTheme} />
           <StudioEnvironment accentColor={deckTheme.accent} boardTheme={boardTheme} />
 
+          {/* Soft ambient fill base (balanced so walnut grain reads warmly while contact AO holds depth) */}
           <hemisphereLight
             args={
               isLightTheme
-                ? ['#FFFBF5', '#E8DAC6', boardTheme === 'sunlit_wood' ? 0.92 : 1.25]
+                ? ['#FFF8EC', '#D6C4AE', boardTheme === 'sunlit_wood' ? 0.66 : 0.72]
                 : isObsidian
-                  ? ['#CBD5E1', '#070D16', 0.72]
-                  : ['#FFF9F2', deckTheme.skyMid, 1.15]
+                  ? ['#B8CFE6', '#080D18', 0.48]
+                  : ['#FFEEDB', '#28211C', 0.62]
             }
           />
           <ambientLight
-            intensity={boardTheme === 'sunlit_wood' ? 0.32 : isLightTheme ? 0.45 : isObsidian ? 0.22 : 0.42}
+            intensity={
+              boardTheme === 'sunlit_wood'
+                ? 0.24
+                : isLightTheme
+                  ? 0.26
+                  : isObsidian
+                    ? 0.16
+                    : 0.24
+            }
           />
+
+          {/* Warm Key Light — 3/4 overhead studio pendant angle (off mirror axis to eliminate wood glare) */}
           <directionalLight
-            position={isObsidian ? [6, 12, 8] : [8, 13, 7]}
-            intensity={boardTheme === 'sunlit_wood' ? 1.55 : isLightTheme ? 1.65 : isObsidian ? 1.45 : 1.65}
-            color={isLightTheme ? '#FFF9EE' : isObsidian ? '#FFF1D6' : '#FFF8EC'}
+            position={[7.5, 11.5, 6.5]}
+            intensity={
+              boardTheme === 'sunlit_wood'
+                ? 1.3
+                : isLightTheme
+                  ? 1.28
+                  : isObsidian
+                    ? 1.18
+                    : 1.42
+            }
+            color={
+              boardTheme === 'sunlit_wood'
+                ? '#FFF1DA'
+                : isLightTheme
+                  ? '#FFF6E8'
+                  : isObsidian
+                    ? '#FFE5C2'
+                    : '#FFE8C8'
+            }
             castShadow
             shadow-mapSize={[1024, 1024]}
-            shadow-camera-left={-5.5}
-            shadow-camera-right={5.5}
-            shadow-camera-top={5.5}
-            shadow-camera-bottom={-5.5}
-            shadow-camera-near={1}
-            shadow-camera-far={30}
-            shadow-bias={-0.0005}
-            shadow-normalBias={0.02}
+            shadow-radius={4}
+            shadow-camera-left={-3.9}
+            shadow-camera-right={3.9}
+            shadow-camera-top={3.9}
+            shadow-camera-bottom={-3.9}
+            shadow-camera-near={2}
+            shadow-camera-far={26}
+            shadow-bias={-0.0003}
+            shadow-normalBias={0.025}
           />
+
+          {/* Cool Fill Light — opposite front-left to sculpt shadow sides with warm/cool contrast */}
           <directionalLight
-            position={[-8, 6, -6]}
-            intensity={isLightTheme ? 0.48 : isObsidian ? 0.95 : 0.85}
-            color={isObsidian ? '#4DEEEA' : deckTheme.accent}
+            position={[-8.5, 5.5, 4.5]}
+            intensity={
+              boardTheme === 'sunlit_wood'
+                ? 0.52
+                : isLightTheme
+                  ? 0.5
+                  : isObsidian
+                    ? 0.62
+                    : 0.54
+            }
+            color={
+              isObsidian
+                ? '#5BCDE8'
+                : isLightTheme
+                  ? '#B6D4F0'
+                  : '#9CC4EA'
+            }
           />
+
+          {/* Delicate high back-edge rim to separate the summit cleanly without tabletop specular glare */}
           <directionalLight
-            position={[0, 8, -10]}
-            intensity={isLightTheme ? 0.38 : isObsidian ? 0.45 : 0.7}
-            color={isObsidian ? '#FBBF24' : '#FFE66D'}
+            position={[-2.0, 10.5, -5.5]}
+            intensity={isLightTheme ? 0.2 : isObsidian ? 0.34 : 0.24}
+            color={isObsidian ? '#4DEEEA' : '#C8DCF0'}
           />
 
           <ActiveTurnSpotLight
@@ -663,6 +711,7 @@ export function GameScene({
           <group position={[0, -0.5, 0]}>
             {isObsidian ? (
               <RoundedBox
+                key="table-obsidian"
                 args={[6, 0.18, 6]}
                 radius={0.08}
                 smoothness={4}
@@ -681,6 +730,7 @@ export function GameScene({
               </RoundedBox>
             ) : boardTheme === 'toybox_bright' ? (
               <RoundedBox
+                key="table-toybox"
                 args={[6, 0.2, 6]}
                 radius={0.1}
                 smoothness={4}
@@ -692,6 +742,7 @@ export function GameScene({
               </RoundedBox>
             ) : (
               <RoundedBox
+                key="table-walnut"
                 args={[6, 0.2, 6]}
                 radius={0.05}
                 smoothness={4}
@@ -754,14 +805,6 @@ export function GameScene({
             <MovingCard phase={phase} />
           </group>
 
-          <ContactShadows
-            position={[0, -0.49, 0]}
-            color={isLightTheme ? '#2B1A10' : '#000000'}
-            opacity={isLightTheme ? 0.34 : isObsidian ? 0.55 : 0.45}
-            scale={10}
-            blur={isLightTheme ? 2.4 : 2.2}
-            far={4}
-          />
           <OrbitControls
             makeDefault
             minPolarAngle={Math.PI / 6}
@@ -1205,60 +1248,382 @@ export function GameScene({
   );
 }
 
-function SlideShape({
+const SLIDE_STEP_HEIGHT = 0.3;
+const SLIDE_STEP_DEPTH = 0.8;
+const SLIDE_SLOPE_TAN = SLIDE_STEP_HEIGHT / SLIDE_STEP_DEPTH; // 0.375
+const SLIDE_SLOPE_ANGLE = Math.atan2(SLIDE_STEP_HEIGHT, SLIDE_STEP_DEPTH); // ~0.35877 rad (20.556°)
+const SLIDE_SURFACE_CLEARANCE = 0.044; // clears every step's front nose (y=0.3*(idx+1), z=1.38-0.8*idx)
+const SLIDE_THICKNESS = 0.036;
+const SLIDE_EXIT_Z = 1.54; // cleanly past L1 nose (1.38) and behind base tier -1 piece back edge (1.59)
+const SLIDE_RISE_DELTA = SLIDE_SURFACE_CLEARANCE + SLIDE_SLOPE_TAN * 0.38; // 0.1865 above ANY step center
+const SLIDE_APPEAR_DURATION = 0.68; // seconds for ramp emergence & counter slope pitch-match
+const PIECE_SLIDE_SURFACE_OFFSET = 0.004; // bottom bevel of meshRef sits flush on slide top
+
+function getSlideTopY(z: number): number {
+  return SLIDE_STEP_HEIGHT + SLIDE_SURFACE_CLEARANCE + SLIDE_SLOPE_TAN * (1.38 - z);
+}
+
+const cachedSlideChuteTextures = new Map<BoardThemeId, THREE.CanvasTexture>();
+let cachedDustPuffTexture: THREE.CanvasTexture | null = null;
+
+function getSlideChuteTexture(boardTheme: BoardThemeId): THREE.CanvasTexture {
+  const existing = cachedSlideChuteTextures.get(boardTheme);
+  if (existing) return existing;
+
+  const w = 256;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    const baseTop =
+      boardTheme === 'obsidian_glass'
+        ? '#E11D48'
+        : boardTheme === 'toybox_bright'
+          ? '#FF7676'
+          : '#D9514E';
+    const baseBot =
+      boardTheme === 'obsidian_glass'
+        ? '#9F1239'
+        : boardTheme === 'toybox_bright'
+          ? '#F05A5A'
+          : '#C6403E';
+
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, baseTop);
+    grad.addColorStop(1, baseBot);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle longitudinal glide grooves / brushed lacquer streaks
+    for (let x = 14; x < w; x += 12) {
+      ctx.fillStyle =
+        x % 24 === 0 ? 'rgba(255, 255, 255, 0.065)' : 'rgba(20, 8, 12, 0.06)';
+      ctx.fillRect(x, 0, 3, h);
+    }
+
+    // Soft side edge shading to give the chute a tactile recessed channel feel
+    const leftShade = ctx.createLinearGradient(0, 0, 38, 0);
+    leftShade.addColorStop(0, 'rgba(18, 8, 10, 0.28)');
+    leftShade.addColorStop(1, 'rgba(18, 8, 10, 0)');
+    ctx.fillStyle = leftShade;
+    ctx.fillRect(0, 0, 38, h);
+
+    const rightShade = ctx.createLinearGradient(w, 0, w - 38, 0);
+    rightShade.addColorStop(0, 'rgba(18, 8, 10, 0.28)');
+    rightShade.addColorStop(1, 'rgba(18, 8, 10, 0)');
+    ctx.fillStyle = rightShade;
+    ctx.fillRect(w - 38, 0, 38, h);
+
+    // Subtle downward speed chevrons pointing toward +Y (down the ramp toward +Z)
+    ctx.strokeStyle =
+      boardTheme === 'obsidian_glass'
+        ? 'rgba(253, 230, 138, 0.5)'
+        : 'rgba(255, 244, 214, 0.42)';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let cy = 62; cy < h - 30; cy += 76) {
+      ctx.beginPath();
+      ctx.moveTo(w * 0.28, cy - 18);
+      ctx.lineTo(w * 0.5, cy + 12);
+      ctx.lineTo(w * 0.72, cy - 18);
+      ctx.stroke();
+    }
+
+    // Crisp outer rim highlight stripes
+    ctx.fillStyle =
+      boardTheme === 'obsidian_glass'
+        ? 'rgba(251, 191, 36, 0.32)'
+        : 'rgba(255, 255, 255, 0.22)';
+    ctx.fillRect(10, 0, 4, h);
+    ctx.fillRect(w - 14, 0, 4, h);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  cachedSlideChuteTextures.set(boardTheme, tex);
+  return tex;
+}
+
+function getDustPuffTexture(): THREE.CanvasTexture {
+  if (cachedDustPuffTexture) return cachedDustPuffTexture;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    const lobes = [
+      { x: 128, y: 128, r: 96, a: 0.52 },
+      { x: 102, y: 112, r: 68, a: 0.42 },
+      { x: 158, y: 118, r: 64, a: 0.4 },
+      { x: 118, y: 152, r: 64, a: 0.36 },
+      { x: 152, y: 148, r: 58, a: 0.34 },
+      { x: 126, y: 96, r: 54, a: 0.32 },
+      { x: 90, y: 138, r: 48, a: 0.26 },
+      { x: 168, y: 136, r: 44, a: 0.24 },
+    ];
+    for (const lobe of lobes) {
+      const g = ctx.createRadialGradient(lobe.x, lobe.y, 4, lobe.x, lobe.y, lobe.r);
+      g.addColorStop(0.0, `rgba(255, 255, 255, ${lobe.a})`);
+      g.addColorStop(0.42, `rgba(255, 255, 255, ${lobe.a * 0.58})`);
+      g.addColorStop(0.76, `rgba(255, 255, 255, ${lobe.a * 0.16})`);
+      g.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(lobe.x, lobe.y, lobe.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Strictly feather edges to 0 alpha so billboarded quads can never reveal borders
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-in';
+    const mask = ctx.createRadialGradient(
+      size * 0.5,
+      size * 0.5,
+      size * 0.26,
+      size * 0.5,
+      size * 0.5,
+      size * 0.49,
+    );
+    mask.addColorStop(0.0, 'rgba(0,0,0,1)');
+    mask.addColorStop(0.78, 'rgba(0,0,0,0.92)');
+    mask.addColorStop(1.0, 'rgba(0,0,0,0)');
+    ctx.fillStyle = mask;
+    ctx.fillRect(0, 0, size, size);
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedDustPuffTexture = tex;
+  return tex;
+}
+
+function LaneSlideRamp({
   x,
-  startH,
-  stepHeight,
-  stepDepth,
-  width = 0.8,
+  topTier,
+  boardTheme = 'sunlit_wood',
 }: {
   x: number;
-  startH: number;
-  stepHeight: number;
-  stepDepth: number;
-  width?: number;
+  topTier: number;
+  boardTheme?: BoardThemeId;
 }) {
-  const slideLength = Math.sqrt(stepHeight * stepHeight + stepDepth * stepDepth);
-  const angle = Math.atan2(stepHeight, stepDepth);
-  const zCenter = 0.78;
+  const zTop = 1.0 - topTier * SLIDE_STEP_DEPTH - 0.34;
+  const zBottom = SLIDE_EXIT_Z;
+  const dz = zBottom - zTop;
+  const dy = dz * SLIDE_SLOPE_TAN;
+  const slideLength = Math.hypot(dz, dy);
+  const zCenter = (zTop + zBottom) * 0.5;
+  const ySlabCenter =
+    getSlideTopY(zCenter) - (SLIDE_THICKNESS * 0.5) / Math.cos(SLIDE_SLOPE_ANGLE);
+  const width = 0.66;
 
-  const ref = useRef<THREE.Group>(null);
+  const isObsidian = boardTheme === 'obsidian_glass';
+  const isToybox = boardTheme === 'toybox_bright';
+  const chuteTex = useMemo(() => getSlideChuteTexture(boardTheme), [boardTheme]);
+
+  const legZ = SLIDE_EXIT_Z - 0.08;
+  const legFullHeight = Math.max(
+    0.08,
+    getSlideTopY(legZ) - SLIDE_THICKNESS / Math.cos(SLIDE_SLOPE_ANGLE),
+  );
+
+  const rampGroupRef = useRef<THREE.Group>(null);
+  const railsGroupRef = useRef<THREE.Group>(null);
+  const leftLegRef = useRef<THREE.Mesh>(null);
+  const rightLegRef = useRef<THREE.Mesh>(null);
+  const chuteMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
+  const railMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const startTime = useRef(performance.now());
 
-  useFrame(() => {
-    if (ref.current) {
-      const elapsed = (performance.now() - startTime.current) / 1000.0;
-      const duration = 0.875;
-      const t = Math.min(elapsed / duration, 1.0);
-      const easeRise = 1 - Math.pow(1 - t, 3);
-      ref.current.position.y = startH - stepHeight / 2 - 1.5 * (1 - easeRise);
+  useFrame((state) => {
+    const elapsed = (performance.now() - startTime.current) / 1000.0;
+    const riseT = Math.min(elapsed / SLIDE_APPEAR_DURATION, 1.0);
+    const easeRise = 1 - Math.pow(1 - riseT, 3);
+
+    if (rampGroupRef.current) {
+      rampGroupRef.current.position.y = ySlabCenter - SLIDE_RISE_DELTA * (1 - easeRise);
+    }
+
+    if (railsGroupRef.current) {
+      const railScaleY = THREE.MathUtils.smoothstep(riseT, 0.08, 0.84);
+      railsGroupRef.current.scale.y = Math.max(0.001, railScaleY);
+      railsGroupRef.current.visible = railScaleY > 0.02;
+    }
+
+    const legScale = THREE.MathUtils.smoothstep(riseT, 0.16, 1.0);
+    const legH = Math.max(0.001, legFullHeight * legScale);
+    if (leftLegRef.current) {
+      leftLegRef.current.scale.y = legScale;
+      leftLegRef.current.position.y = legH * 0.5;
+      leftLegRef.current.visible = legScale > 0.02;
+    }
+    if (rightLegRef.current) {
+      rightLegRef.current.scale.y = legScale;
+      rightLegRef.current.position.y = legH * 0.5;
+      rightLegRef.current.visible = legScale > 0.02;
+    }
+
+    const pulse =
+      riseT < 1.0
+        ? Math.sin(riseT * Math.PI) * 0.55
+        : Math.sin(state.clock.getElapsedTime() * 3.2) * 0.06;
+
+    if (chuteMatRef.current) {
+      if (isObsidian) {
+        chuteMatRef.current.emissiveIntensity = 0.24 + Math.max(0, pulse);
+      } else {
+        chuteMatRef.current.emissiveIntensity = riseT < 1.0 ? pulse * 0.45 : 0;
+      }
+    }
+    if (railMatRef.current && isObsidian) {
+      railMatRef.current.emissiveIntensity = 1.05 + Math.max(0, pulse) * 0.9;
     }
   });
 
+  const railColor = isObsidian ? '#FBBF24' : isToybox ? '#FFE66D' : '#D4AF37';
+  const railMetalness = isObsidian ? 0.45 : isToybox ? 0.05 : 0.78;
+  const railRoughness = isObsidian ? 0.2 : isToybox ? 0.48 : 0.28;
+  const legColor = isObsidian ? '#2B3646' : isToybox ? '#E2EAEF' : '#3B1E12';
+
   return (
-    <group
-      ref={ref}
-      position={[x, startH - stepHeight / 2 - 1.5, zCenter]}
-      rotation={[angle, 0, 0]}
-    >
-      <mesh castShadow receiveShadow>
-        <boxGeometry args={[width, 0.02, slideLength]} />
-        <meshPhysicalMaterial
-          color="#FF6B6B"
-          roughness={0.15}
-          metalness={0.1}
-          clearcoat={0.9}
-          clearcoatRoughness={0.1}
+    <group name="lane-slide-ramp">
+      {/* Grounded vertical exit support legs pinned to tabletop y=0 */}
+      <mesh
+        ref={leftLegRef}
+        position={[x - width * 0.41, 0.001, legZ]}
+        castShadow
+        receiveShadow
+        visible={false}
+      >
+        <boxGeometry args={[0.045, legFullHeight, 0.055]} />
+        <meshStandardMaterial
+          color={legColor}
+          metalness={isObsidian ? 0.8 : 0.05}
+          roughness={isObsidian ? 0.25 : 0.72}
         />
       </mesh>
-      <mesh castShadow position={[-width / 2 - 0.015, 0.04, 0]}>
-        <boxGeometry args={[0.03, 0.08, slideLength]} />
-        <meshPhysicalMaterial color="#FFE66D" roughness={0.3} />
+      <mesh
+        ref={rightLegRef}
+        position={[x + width * 0.41, 0.001, legZ]}
+        castShadow
+        receiveShadow
+        visible={false}
+      >
+        <boxGeometry args={[0.045, legFullHeight, 0.055]} />
+        <meshStandardMaterial
+          color={legColor}
+          metalness={isObsidian ? 0.8 : 0.05}
+          roughness={isObsidian ? 0.25 : 0.72}
+        />
       </mesh>
-      <mesh castShadow position={[width / 2 + 0.015, 0.04, 0]}>
-        <boxGeometry args={[0.03, 0.08, slideLength]} />
-        <meshPhysicalMaterial color="#FFE66D" roughness={0.3} />
-      </mesh>
+
+      {/* Main continuous sloped chute body */}
+      <group
+        ref={rampGroupRef}
+        position={[x, ySlabCenter - SLIDE_RISE_DELTA, zCenter]}
+        rotation={[SLIDE_SLOPE_ANGLE, 0, 0]}
+      >
+        <mesh castShadow receiveShadow>
+          <boxGeometry args={[width, SLIDE_THICKNESS, slideLength]} />
+          {isObsidian ? (
+            <meshPhysicalMaterial
+              key="slide-body-obsidian"
+              ref={chuteMatRef}
+              color="#E11D48"
+              transparent
+              opacity={0.82}
+              depthWrite
+              roughness={0.14}
+              metalness={0.1}
+              clearcoat={1.0}
+              clearcoatRoughness={0.08}
+              emissive="#E11D48"
+              emissiveIntensity={0.24}
+            />
+          ) : (
+            <meshPhysicalMaterial
+              key={`slide-body-${boardTheme}`}
+              ref={chuteMatRef}
+              color={isToybox ? '#FF6B6B' : '#D9514E'}
+              transparent={false}
+              opacity={1}
+              roughness={isToybox ? 0.34 : 0.28}
+              metalness={0.05}
+              clearcoat={isToybox ? 0.4 : 0.55}
+              clearcoatRoughness={0.18}
+              emissive="#FF857A"
+              emissiveIntensity={0}
+            />
+          )}
+        </mesh>
+
+        {/* Crisp top glide surface with subtle brushed streaks & downward speed chevrons */}
+        <mesh position={[0, SLIDE_THICKNESS * 0.5 + 0.001, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[width - 0.03, slideLength - 0.02]} />
+          <meshStandardMaterial
+            key={`slide-top-${boardTheme}`}
+            map={chuteTex}
+            roughness={isObsidian ? 0.16 : isToybox ? 0.34 : 0.28}
+            metalness={isObsidian ? 0.12 : 0.04}
+            transparent={isObsidian}
+            opacity={isObsidian ? 0.9 : 1}
+            polygonOffset
+            polygonOffsetFactor={-1}
+          />
+        </mesh>
+
+        {/* Sleek rounded front exit lip cap */}
+        <mesh
+          position={[0, 0, slideLength * 0.5]}
+          rotation={[0, 0, Math.PI / 2]}
+          castShadow
+        >
+          <cylinderGeometry args={[SLIDE_THICKNESS * 0.52, SLIDE_THICKNESS * 0.52, width + 0.04, 12]} />
+          <meshStandardMaterial
+            color={isObsidian ? '#5EEAD4' : railColor}
+            emissive={isObsidian ? '#5EEAD4' : '#000000'}
+            emissiveIntensity={isObsidian ? 0.9 : 0}
+            metalness={railMetalness}
+            roughness={railRoughness}
+          />
+        </mesh>
+
+        {/* Side rails emerging smoothly upward from the chute edges */}
+        <group ref={railsGroupRef} position={[0, SLIDE_THICKNESS * 0.5, 0]}>
+          <mesh castShadow position={[-width / 2 - 0.018, 0.034, 0]}>
+            <boxGeometry args={[0.036, 0.068, slideLength + 0.02]} />
+            <meshStandardMaterial
+              ref={railMatRef}
+              color={railColor}
+              emissive={isObsidian ? '#FBBF24' : '#000000'}
+              emissiveIntensity={isObsidian ? 1.05 : 0}
+              metalness={railMetalness}
+              roughness={railRoughness}
+              toneMapped={!isObsidian}
+            />
+          </mesh>
+          <mesh castShadow position={[width / 2 + 0.018, 0.034, 0]}>
+            <boxGeometry args={[0.036, 0.068, slideLength + 0.02]} />
+            <meshStandardMaterial
+              color={railColor}
+              emissive={isObsidian ? '#FBBF24' : '#000000'}
+              emissiveIntensity={isObsidian ? 1.05 : 0}
+              metalness={railMetalness}
+              roughness={railRoughness}
+              toneMapped={!isObsidian}
+            />
+          </mesh>
+        </group>
+      </group>
     </group>
   );
 }
@@ -1450,19 +1815,20 @@ function ActiveTurnSpotLight({
 
   useFrame((state, delta) => {
     if (!lightRef.current) return;
-    const targetX = activePlayerIndex === 0 ? -1.1 : 1.1;
-    const targetIntensity = isPlaying ? 2.4 + Math.sin(state.clock.getElapsedTime() * 3.0) * 0.45 : 0.4;
-    lightRef.current.position.x = THREE.MathUtils.lerp(lightRef.current.position.x, targetX, delta * 4.5);
-    lightRef.current.intensity = THREE.MathUtils.lerp(lightRef.current.intensity, targetIntensity, delta * 4.0);
-    lightRef.current.color.lerp(targetColor, delta * 4.5);
+    const k = Math.min(1, delta * 4.5);
+    const targetX = activePlayerIndex === 0 ? -1.0 : 1.0;
+    const targetIntensity = isPlaying ? 0.52 + Math.sin(state.clock.getElapsedTime() * 3.0) * 0.12 : 0.12;
+    lightRef.current.position.x = THREE.MathUtils.lerp(lightRef.current.position.x, targetX, k);
+    lightRef.current.intensity = THREE.MathUtils.lerp(lightRef.current.intensity, targetIntensity, k);
+    lightRef.current.color.lerp(targetColor, k);
   });
 
   return (
     <pointLight
       ref={lightRef}
-      position={[0, 2.8, 0.2]}
-      intensity={1.5}
-      distance={9}
+      position={[0, 2.2, 0.25]}
+      intensity={0.45}
+      distance={5.5}
       decay={2}
       color="#FFE66D"
     />
@@ -1642,6 +2008,8 @@ function getSoftGlowDiscTexture(hexColor: string): THREE.CanvasTexture {
 }
 
 let cachedSoftShadowTexture: THREE.CanvasTexture | null = null;
+const cachedRectShadowTextures = new Map<string, THREE.CanvasTexture>();
+let cachedRiserCreviceTexture: THREE.CanvasTexture | null = null;
 const cachedRiserEtchedTextures = new Map<string, THREE.CanvasTexture>();
 
 function getSoftShadowTexture(): THREE.CanvasTexture {
@@ -1652,16 +2020,123 @@ function getSoftShadowTexture(): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    const grad = ctx.createRadialGradient(size / 2, size / 2, 16, size / 2, size / 2, size / 2);
-    grad.addColorStop(0.0, 'rgba(10, 14, 22, 0.72)');
-    grad.addColorStop(0.55, 'rgba(10, 14, 22, 0.36)');
-    grad.addColorStop(0.85, 'rgba(10, 14, 22, 0.1)');
-    grad.addColorStop(1.0, 'rgba(10, 14, 22, 0.0)');
+    const grad = ctx.createRadialGradient(size / 2, size / 2, 8, size / 2, size / 2, size / 2);
+    grad.addColorStop(0.0, 'rgba(8, 10, 14, 0.88)');
+    grad.addColorStop(0.32, 'rgba(8, 10, 14, 0.62)');
+    grad.addColorStop(0.62, 'rgba(8, 10, 14, 0.24)');
+    grad.addColorStop(0.86, 'rgba(8, 10, 14, 0.06)');
+    grad.addColorStop(1.0, 'rgba(8, 10, 14, 0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
   }
   const tex = new THREE.CanvasTexture(canvas);
   cachedSoftShadowTexture = tex;
+  return tex;
+}
+
+// Normalized inner footprint ratios of getRectContactShadowTexture so planes can be
+// sized directly from object width/depth (planeW = objW / ratio) with zero edge clipping.
+const RECT_SHADOW_INNER_RATIO = {
+  tight: 0.78, // pad = 28px on 256px -> 200/256 ≈ 0.781
+  soft: 0.62,  // pad = 48px on 256px -> 160/256 ≈ 0.625
+} as const;
+
+function getRectContactShadowTexture(variant: 'tight' | 'soft' = 'soft'): THREE.CanvasTexture {
+  const existing = cachedRectShadowTextures.get(variant);
+  if (existing) return existing;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const drawRoundedRect = (x: number, y: number, w: number, h: number, r: number) => {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    };
+
+    const passes =
+      variant === 'tight'
+        ? [
+            { pad: 24, radius: 14, blur: 10, alpha: 0.44 },
+            { pad: 27, radius: 11, blur: 5, alpha: 0.6 },
+            { pad: 29, radius: 9, blur: 2, alpha: 0.55 },
+          ]
+        : [
+            { pad: 48, radius: 22, blur: 22, alpha: 0.36 },
+            { pad: 44, radius: 18, blur: 14, alpha: 0.34 },
+            { pad: 42, radius: 14, blur: 7, alpha: 0.24 },
+          ];
+
+    for (const pass of passes) {
+      ctx.save();
+      ctx.shadowColor = `rgba(6, 8, 12, ${pass.alpha})`;
+      ctx.shadowBlur = pass.blur;
+      ctx.fillStyle = `rgba(6, 8, 12, ${pass.alpha})`;
+      drawRoundedRect(
+        pass.pad,
+        pass.pad,
+        size - pass.pad * 2,
+        size - pass.pad * 2,
+        pass.radius,
+      );
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Feather outer 10px margin smoothly to zero alpha so plane borders can never show a hard edge
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-in';
+    const edgeMask = ctx.createRadialGradient(
+      size * 0.5,
+      size * 0.5,
+      size * 0.36,
+      size * 0.5,
+      size * 0.5,
+      size * 0.5,
+    );
+    edgeMask.addColorStop(0.0, 'rgba(0,0,0,1)');
+    edgeMask.addColorStop(0.84, 'rgba(0,0,0,1)');
+    edgeMask.addColorStop(1.0, 'rgba(0,0,0,0)');
+    ctx.fillStyle = edgeMask;
+    ctx.fillRect(0, 0, size, size);
+    ctx.restore();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  cachedRectShadowTextures.set(variant, tex);
+  return tex;
+}
+
+function getRiserCreviceShadowTexture(): THREE.CanvasTexture {
+  if (cachedRiserCreviceTexture) return cachedRiserCreviceTexture;
+  const w = 64;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Dark ambient-occlusion seam tucked against the vertical riser (top) fading softly forward onto the tread
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0.0, 'rgba(6, 10, 16, 0.5)');
+    grad.addColorStop(0.24, 'rgba(6, 10, 16, 0.24)');
+    grad.addColorStop(0.62, 'rgba(6, 10, 16, 0.06)');
+    grad.addColorStop(1.0, 'rgba(6, 10, 16, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  cachedRiserCreviceTexture = tex;
   return tex;
 }
 
@@ -1710,7 +2185,7 @@ function TableFrame({
   // Neo-Lounge / Obsidian Glass: smoked glass + crisp circuit blueprint + bright cyan LED edge rails
   if (boardTheme === 'obsidian_glass') {
     return (
-      <group name="table-frame-obsidian">
+      <group key="table-frame-obsidian" name="table-frame-obsidian">
         <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <planeGeometry args={[5.9, 5.9]} />
           <meshBasicMaterial map={circuitTex} transparent depthWrite={false} />
@@ -1774,7 +2249,7 @@ function TableFrame({
   // Crisp Modern Toybox: soft-touch mint bumper rails + butter-yellow corner studs
   if (boardTheme === 'toybox_bright') {
     return (
-      <group name="table-frame-toybox">
+      <group key="table-frame-toybox" name="table-frame-toybox">
         <RoundedBox args={[6.18, 0.14, 0.12]} radius={0.045} smoothness={3} position={[0, -0.04, -3.02]} castShadow receiveShadow>
           <meshStandardMaterial color="#4ECDC4" roughness={0.58} metalness={0.0} />
         </RoundedBox>
@@ -1800,7 +2275,7 @@ function TableFrame({
 
   // Tactile Boutique Tabletop (sunlit_wood & classic_wood): raised oiled walnut lip + slim brass inner inlay
   return (
-    <group name="table-frame-walnut">
+    <group key="table-frame-walnut" name="table-frame-walnut">
       {/* Raised mitered matte oiled walnut rim (+0.03 above board surface) */}
       <RoundedBox args={[6.16, 0.14, 0.12]} radius={0.024} smoothness={2} position={[0, -0.04, -3.02]} castShadow receiveShadow>
         <meshStandardMaterial color="#3B1E12" roughness={0.78} metalness={0.04} />
@@ -2020,6 +2495,9 @@ function Board({
   const isToybox = boardTheme === 'toybox_bright';
   const isWoodBoutique = boardTheme === 'sunlit_wood' || boardTheme === 'classic_wood';
   const shadowTex = useMemo(() => getSoftShadowTexture(), []);
+  const rectShadowSoft = useMemo(() => getRectContactShadowTexture('soft'), []);
+  const rectShadowTight = useMemo(() => getRectContactShadowTexture('tight'), []);
+  const riserCreviceTex = useMemo(() => getRiserCreviceShadowTexture(), []);
 
   const sageWoodColors = ['#4EA89E', '#5BB9AE', '#6EC8BE', '#54B2A8'];
   const toyboxColors = ['#4ECDC4', '#5CD7CE', '#74E3DB', '#45C4BB'];
@@ -2059,8 +2537,40 @@ function Board({
       const isActiveOccupied = isOccupied && activePlayerIndex === playerIdx;
       const extraLabel = getRiserEtchedTexture(`L${stepIdx + 1}`, 'rgba(255, 255, 255, 0.75)');
 
+      const extraSoftW = (width + 0.08) / RECT_SHADOW_INNER_RATIO.soft;
+      const extraSoftD = (stepDepth * 0.95 + 0.08) / RECT_SHADOW_INNER_RATIO.soft;
+      const extraTightW = (width + 0.04) / RECT_SHADOW_INNER_RATIO.tight;
+      const extraTightD = (stepDepth * 0.95 + 0.04) / RECT_SHADOW_INNER_RATIO.tight;
+      // Keep rear extra steps' AO strictly inside the 6x6 table inner rim (z >= -2.90)
+      const maxRearExtent = Math.max(0.1, z - (-2.9));
+      const clampedSoftD = Math.min(extraSoftD, maxRearExtent * 2);
+      const clampedTightD = Math.min(extraTightD, maxRearExtent * 2);
+
       return (
         <group key={`extra-${playerIdx}-${stepIdx}`} position={[xOffset, 0, z]}>
+          {/* Grounding contact AO beneath bonus extra step */}
+          <mesh position={[-0.03, 0.0025, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[extraSoftW, clampedSoftD]} />
+            <meshBasicMaterial
+              map={rectShadowSoft}
+              transparent
+              opacity={isObsidian ? 0.62 : isToybox ? 0.36 : 0.48}
+              depthWrite={false}
+              polygonOffset
+              polygonOffsetFactor={-1}
+            />
+          </mesh>
+          <mesh position={[0, 0.0035, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[extraTightW, clampedTightD]} />
+            <meshBasicMaterial
+              map={rectShadowTight}
+              transparent
+              opacity={isObsidian ? 0.68 : isToybox ? 0.42 : 0.56}
+              depthWrite={false}
+              polygonOffset
+              polygonOffsetFactor={-2}
+            />
+          </mesh>
           <RoundedBox
             args={[width, h, stepDepth * 0.95]}
             radius={0.05}
@@ -2071,6 +2581,7 @@ function Board({
           >
             {isObsidian ? (
               <meshPhysicalMaterial
+                key="extra-obsidian"
                 color="#A78BFA"
                 transparent
                 opacity={0.82}
@@ -2084,11 +2595,15 @@ function Board({
               />
             ) : (
               <meshPhysicalMaterial
+                key={`extra-${boardTheme}`}
                 color={EXTRA_TIER_COLOR}
-                roughness={isToybox ? 0.62 : 0.48}
+                transparent={false}
+                opacity={1}
+                roughness={isToybox ? 0.64 : 0.54}
                 metalness={0.04}
-                clearcoat={isToybox ? 0.08 : 0.22}
-                clearcoatRoughness={0.45}
+                clearcoat={isToybox ? 0.06 : 0.14}
+                clearcoatRoughness={0.52}
+                envMapIntensity={0.55}
               />
             )}
           </RoundedBox>
@@ -2106,24 +2621,40 @@ function Board({
               isActiveOccupied={isActiveOccupied}
             />
           )}
-          {slopes[playerIdx] && (
-            <SlideShape x={0} startH={h} stepHeight={stepHeight} stepDepth={stepDepth} width={0.8} />
-          )}
         </group>
       );
     });
   };
 
+  // Staircase footprint is 3.00 wide x 3.16 deep (z in [-1.78, +1.38], center z = -0.20)
+  const stairTightW = (stepWidth + 0.08) / RECT_SHADOW_INNER_RATIO.tight;
+  const stairTightD = (3.16 + 0.08) / RECT_SHADOW_INNER_RATIO.tight;
+  const stairSoftW = (stepWidth + 0.14) / RECT_SHADOW_INNER_RATIO.soft;
+  const stairSoftD = (3.16 + 0.14) / RECT_SHADOW_INNER_RATIO.soft;
+
   return (
-    <group position={[0, 0.05, 0]}>
-      {/* Soft grounding AO shadow beneath the entire staircase */}
-      <mesh position={[0, -0.046, -0.2]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[3.55, 3.7]} />
+    <group position={[0, 0, 0]}>
+      {/* Two-layer calibrated rectangular contact AO grounding the staircase flush onto the tabletop */}
+      <mesh position={[-0.06, 0.0025, -0.24]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[stairSoftW, stairSoftD]} />
         <meshBasicMaterial
-          map={shadowTex}
+          map={rectShadowSoft}
           transparent
-          opacity={isObsidian ? 0.55 : 0.42}
+          opacity={isObsidian ? 0.68 : isToybox ? 0.42 : 0.58}
           depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-1}
+        />
+      </mesh>
+      <mesh position={[-0.02, 0.0035, -0.21]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[stairTightW, stairTightD]} />
+        <meshBasicMaterial
+          map={rectShadowTight}
+          transparent
+          opacity={isObsidian ? 0.72 : isToybox ? 0.48 : 0.68}
+          depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-2}
         />
       </mesh>
 
@@ -2147,6 +2678,7 @@ function Board({
             >
               {isObsidian ? (
                 <meshPhysicalMaterial
+                  key="step-obsidian"
                   color="#7AEAE8"
                   transparent
                   opacity={0.76}
@@ -2160,22 +2692,48 @@ function Board({
                 />
               ) : isToybox ? (
                 <meshPhysicalMaterial
+                  key="step-toybox"
                   color={toyboxColors[idx]}
-                  roughness={0.62}
+                  transparent={false}
+                  opacity={1}
+                  roughness={0.64}
                   metalness={0.0}
-                  clearcoat={0.08}
-                  clearcoatRoughness={0.5}
+                  clearcoat={0.06}
+                  clearcoatRoughness={0.55}
+                  envMapIntensity={0.5}
                 />
               ) : (
                 <meshPhysicalMaterial
+                  key="step-wood"
                   color={sageWoodColors[idx]}
-                  roughness={0.48}
+                  transparent={false}
+                  opacity={1}
+                  roughness={0.54}
                   metalness={0.04}
-                  clearcoat={0.22}
-                  clearcoatRoughness={0.45}
+                  clearcoat={0.14}
+                  clearcoatRoughness={0.52}
+                  envMapIntensity={0.55}
                 />
               )}
             </RoundedBox>
+
+            {/* Subtle step-to-riser ambient occlusion crease where the next tier meets this tread */}
+            {!isSummit && (
+              <mesh
+                position={[0, h + 0.003, -stepDepth * 0.35]}
+                rotation={[-Math.PI / 2, 0, 0]}
+              >
+                <planeGeometry args={[stepWidth - 0.08, 0.22]} />
+                <meshBasicMaterial
+                  map={riserCreviceTex}
+                  transparent
+                  opacity={isObsidian ? 0.55 : isToybox ? 0.34 : 0.46}
+                  depthWrite={false}
+                  polygonOffset
+                  polygonOffsetFactor={-1}
+                />
+              </mesh>
+            )}
 
             {/* Distinct summit top trim (brushed brass for wood, butter yellow for toybox, gold LED for obsidian) */}
             {isSummit && (
@@ -2278,16 +2836,27 @@ function Board({
                 />
               </>
             )}
-
-            {idx > 0 && slopes[0] && (
-              <SlideShape x={-0.8} startH={h} stepHeight={stepHeight} stepDepth={stepDepth} width={0.8} />
-            )}
-            {idx > 0 && slopes[1] && (
-              <SlideShape x={0.8} startH={h} stepHeight={stepHeight} stepDepth={stepDepth} width={0.8} />
-            )}
           </group>
         );
       })}
+
+      {/* Unified lane-spanning 3D slide chutes */}
+      {slopes[0] && (
+        <LaneSlideRamp
+          key="slide-lane-0"
+          x={-0.8}
+          topTier={3 + extraSteps[0]}
+          boardTheme={boardTheme}
+        />
+      )}
+      {slopes[1] && (
+        <LaneSlideRamp
+          key="slide-lane-1"
+          x={0.8}
+          topTier={3 + extraSteps[1]}
+          boardTheme={boardTheme}
+        />
+      )}
 
       {/* Sculpted golden Victory Crown spectacle when match finishes; subtle star on Toybox idle */}
       {isVictory ? (
@@ -2322,6 +2891,7 @@ function Board({
             isFrozen={isFrozen[pIdx]}
             isSloping={slopes[pIdx]}
             isObsidian={isObsidian}
+            boardTheme={boardTheme}
             shadowTex={shadowTex}
             onCollision={onCollision}
             onLanded={(pos) => onPieceLanded?.(pIdx, pos)}
@@ -2332,15 +2902,69 @@ function Board({
   );
 }
 
-const MAX_SLIDE_PARTICLES = 64;
+const MAX_DUST_PUFFS = 110;
+const MAX_SLIDE_SPARKS = 32;
 
-interface SlideParticle {
+const DUST_PALETTES: Record<BoardThemeId, readonly string[]> = {
+  sunlit_wood: ['#EFE6D8', '#E0D3BF', '#CEC0A8', '#F6F0E4'],
+  classic_wood: ['#EFE6D8', '#E0D3BF', '#CEC0A8', '#F6F0E4'],
+  toybox_bright: ['#F8F4EC', '#E5EFEF', '#D8E5E4', '#FFFFFF'],
+  obsidian_glass: ['#CBD5E1', '#A5F3FC', '#94A3B8', '#E2E8F0'],
+};
+
+interface DustPuff {
   pos: THREE.Vector3;
   vel: THREE.Vector3;
-  life: number;
+  age: number;
+  maxLife: number;
+  startSize: number;
+  endSize: number;
+  maxAlpha: number;
+  rot: number;
+  rotSpeed: number;
+  seed: number;
+  color: string;
+}
+
+interface SlideSpark {
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  age: number;
+  maxLife: number;
   size: number;
   color: string;
 }
+
+const DUST_VERTEX_SHADER = /* glsl */ `
+  attribute float aAlpha;
+  attribute vec3 aTint;
+  varying vec2 vUv;
+  varying float vAlpha;
+  varying vec3 vTint;
+
+  void main() {
+    vUv = uv;
+    vAlpha = aAlpha;
+    vTint = aTint;
+    vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+  }
+`;
+
+const DUST_FRAGMENT_SHADER = /* glsl */ `
+  uniform sampler2D uMap;
+  varying vec2 vUv;
+  varying float vAlpha;
+  varying vec3 vTint;
+
+  void main() {
+    vec4 texel = texture2D(uMap, vUv);
+    float alpha = texel.a * vAlpha;
+    if (alpha < 0.008) discard;
+    gl_FragColor = vec4(vTint * texel.rgb, alpha);
+    #include <colorspace_fragment>
+  }
+`;
 
 function Piece({
   piece,
@@ -2351,6 +2975,7 @@ function Piece({
   isFrozen = false,
   isSloping = false,
   isObsidian = false,
+  boardTheme = 'sunlit_wood',
   shadowTex,
   onCollision,
   onLanded,
@@ -2363,25 +2988,69 @@ function Piece({
   isFrozen?: boolean;
   isSloping?: boolean;
   isObsidian?: boolean;
+  boardTheme?: BoardThemeId;
   shadowTex?: THREE.CanvasTexture;
   onCollision?: () => void;
   onLanded?: (pos: [number, number, number]) => void;
 }) {
   const ref = useRef<THREE.Group>(null);
   const meshRef = useRef<THREE.Mesh>(null);
+  const shadowGroupRef = useRef<THREE.Group>(null);
+  const shadowCoreMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const shadowSoftMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const beaconRef = useRef<THREE.Mesh>(null);
   const rippleRef = useRef<THREE.Mesh>(null);
   const rippleStartRef = useRef<number | null>(null);
-  const slideParticlesRef = useRef<THREE.InstancedMesh>(null);
+  const dustMeshRef = useRef<THREE.InstancedMesh>(null);
+  const dustGeoRef = useRef<THREE.PlaneGeometry>(null);
+  const sparksMeshRef = useRef<THREE.InstancedMesh>(null);
   const collidedRef = useRef(false);
 
-  const particleArrayRef = useRef<SlideParticle[]>([]);
+  const dustArrayRef = useRef<DustPuff[]>([]);
+  const sparkArrayRef = useRef<SlideSpark[]>([]);
   const particleDummy = useMemo(() => new THREE.Object3D(), []);
   const particleColor = useMemo(() => new THREE.Color(), []);
   const activeEmissiveColor = useMemo(
     () => new THREE.Color(piece === 1 ? '#FFE66D' : '#FF6B6B'),
     [piece],
   );
+  const dustTex = useMemo(() => getDustPuffTexture(), []);
+
+  const { dustMaterial, alphaAttr, tintAttr } = useMemo(() => {
+    const aArray = new Float32Array(MAX_DUST_PUFFS);
+    const tArray = new Float32Array(MAX_DUST_PUFFS * 3);
+    const aAttr = new THREE.InstancedBufferAttribute(aArray, 1);
+    const tAttr = new THREE.InstancedBufferAttribute(tArray, 3);
+    aAttr.setUsage(THREE.DynamicDrawUsage);
+    tAttr.setUsage(THREE.DynamicDrawUsage);
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: dustTex },
+      },
+      vertexShader: DUST_VERTEX_SHADER,
+      fragmentShader: DUST_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    return { dustMaterial: mat, alphaAttr: aAttr, tintAttr: tAttr };
+  }, [dustTex]);
+
+  useEffect(() => {
+    const geo = dustGeoRef.current;
+    if (!geo) return;
+    geo.setAttribute('aAlpha', alphaAttr);
+    geo.setAttribute('aTint', tintAttr);
+    return () => {
+      geo.deleteAttribute('aAlpha');
+      geo.deleteAttribute('aTint');
+      dustMaterial.dispose();
+    };
+  }, [alphaAttr, tintAttr, dustMaterial]);
+
+  const initialPosRef = useRef<[number, number, number]>([x, yPos + 0.01, z]);
 
   const anim = useRef({
     active: false,
@@ -2389,16 +3058,54 @@ function Piece({
     end: new THREE.Vector3(x, yPos + 0.01, z),
     startTime: 0,
     isSlideAnimation: false,
+    slideDuration: 1.0,
+    slideSoundPlayed: false,
+    exitBurstDone: false,
+    dustCarry: 0,
   });
+
+  const spawnDustPuff = (
+    px: number,
+    py: number,
+    pz: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    startSize: number,
+    endSize: number,
+    maxLife: number,
+    maxAlpha: number,
+  ) => {
+    const list = dustArrayRef.current;
+    if (list.length >= MAX_DUST_PUFFS) return;
+    const palette = DUST_PALETTES[boardTheme];
+    list.push({
+      pos: new THREE.Vector3(px, Math.max(0.03, py), pz),
+      vel: new THREE.Vector3(vx, vy, vz),
+      age: 0,
+      maxLife,
+      startSize,
+      endSize,
+      maxAlpha,
+      rot: Math.random() * Math.PI * 2,
+      rotSpeed: (Math.random() - 0.5) * 2.4,
+      seed: Math.random() * 100,
+      color: palette[Math.floor(Math.random() * palette.length)],
+    });
+  };
 
   useEffect(() => {
     if (anim.current.end.z !== z || anim.current.end.y !== yPos + 0.01) {
-      const startPos = ref.current
-        ? ref.current.position.clone()
-        : new THREE.Vector3(x, yPos + 0.01, z);
+      // Read the prior committed target if ref was already moved or inactive, so
+      // downward slide transitions never lose their starting step height.
+      const prevEnd = anim.current.end.clone();
+      const startPos =
+        anim.current.active && ref.current ? ref.current.position.clone() : prevEnd;
       const endPos = new THREE.Vector3(x, yPos + 0.01, z);
-      const isDownward = startPos.y > endPos.y;
+      const isDownward = startPos.y > endPos.y + 0.05;
       const isSlideAnimation = isDownward && isSloping;
+      const zDist = Math.max(0.45, SLIDE_EXIT_Z - startPos.z);
+      const slideDuration = THREE.MathUtils.clamp(0.48 + Math.sqrt(zDist) * 0.48, 0.75, 1.32);
 
       anim.current = {
         active: true,
@@ -2406,104 +3113,298 @@ function Piece({
         end: endPos,
         startTime: performance.now(),
         isSlideAnimation,
+        slideDuration,
+        slideSoundPlayed: false,
+        exitBurstDone: false,
+        dustCarry: 0,
       };
 
       collidedRef.current = false;
-
-      if (isSlideAnimation) {
-        soundEngine.play('slide');
-      }
     }
   }, [x, yPos, z, isSloping]);
 
   useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const skidDuration = 0.62;
+    const returnDuration = 0.62;
+
     if (ref.current && meshRef.current) {
       if (anim.current.active) {
         const now = performance.now();
         const elapsed = (now - anim.current.startTime) / 1000.0;
 
         if (anim.current.isSlideAnimation) {
-          const duration = 3.5;
-          const t = Math.min(elapsed / duration, 1.0);
-          const stepHeight = 0.3;
-          const stepDepth = 0.8;
-
           const startPos = anim.current.start;
           const endPos = anim.current.end;
+          const tAppearEnd = SLIDE_APPEAR_DURATION;
+          const tSlideEnd = tAppearEnd + anim.current.slideDuration;
+          const tSkidEnd = tSlideEnd + skidDuration;
+          const totalDuration = tSkidEnd + returnDuration;
 
-          if (t < 0.25) {
-            const tRise = t / 0.25;
-            const easeRise = 1 - Math.pow(1 - tRise, 3);
-            ref.current.position.x = startPos.x;
-            ref.current.position.z = startPos.z;
-            ref.current.position.y = startPos.y - 1.5 + easeRise * 1.65;
-            const angle = Math.atan2(stepHeight, stepDepth);
-            meshRef.current.rotation.x = THREE.MathUtils.lerp(
-              -Math.PI / 2,
-              -Math.PI / 2 + angle,
+          if (elapsed < tAppearEnd) {
+            // Phase 1: Ramp rises cleanly beneath counter; counter lifts & pitches to exact slope angle
+            const riseT = Math.min(elapsed / tAppearEnd, 1.0);
+            const easeRise = 1 - Math.pow(1 - riseT, 3);
+            const tiltEase = THREE.MathUtils.smoothstep(riseT, 0.06, 0.92);
+            const slip = Math.pow(Math.max(0, (riseT - 0.78) / 0.22), 2) * 0.06;
+            const currZ = startPos.z + slip;
+            const currY = THREE.MathUtils.lerp(
+              startPos.y,
+              getSlideTopY(currZ) + PIECE_SLIDE_SURFACE_OFFSET,
               easeRise,
             );
-            meshRef.current.rotation.y = 0;
-            meshRef.current.rotation.z = 0;
-          } else if (t >= 0.25 && t < 0.6) {
-            const tSlide = (t - 0.25) / 0.35;
-            const easeSlide = tSlide * tSlide;
-            const slideEndPos = new THREE.Vector3(startPos.x, 0.31, 1.0);
-            ref.current.position.x = startPos.x;
-            ref.current.position.z = THREE.MathUtils.lerp(startPos.z, slideEndPos.z, easeSlide);
-            ref.current.position.y = THREE.MathUtils.lerp(
-              startPos.y + 0.15,
-              slideEndPos.y,
-              easeSlide,
+
+            ref.current.position.set(startPos.x, currY, currZ);
+            meshRef.current.rotation.set(-Math.PI / 2 + SLIDE_SLOPE_ANGLE * tiltEase, 0, 0);
+
+            if (shadowGroupRef.current) {
+              shadowGroupRef.current.visible = true;
+              shadowGroupRef.current.rotation.x = SLIDE_SLOPE_ANGLE * tiltEase;
+              shadowGroupRef.current.position.y = -0.002;
+              shadowGroupRef.current.scale.set(1, 1, 1);
+            }
+
+            if (riseT >= 0.8 && !anim.current.slideSoundPlayed) {
+              anim.current.slideSoundPlayed = true;
+              soundEngine.play('slide');
+            }
+
+            // Gentle static-friction break-loose puffs as counter begins tilting & slipping
+            if (riseT > 0.72) {
+              anim.current.dustCarry += dt * 14;
+              while (anim.current.dustCarry >= 1) {
+                anim.current.dustCarry -= 1;
+                const trailZ = currZ - 0.14;
+                spawnDustPuff(
+                  startPos.x + (Math.random() - 0.5) * 0.28,
+                  getSlideTopY(trailZ) + 0.03,
+                  trailZ,
+                  (Math.random() - 0.5) * 0.22,
+                  0.14 + Math.random() * 0.18,
+                  -0.18 - Math.random() * 0.22,
+                  0.07 + Math.random() * 0.03,
+                  0.24 + Math.random() * 0.08,
+                  0.58 + Math.random() * 0.24,
+                  0.38 + Math.random() * 0.12,
+                );
+              }
+            }
+          } else if (elapsed < tSlideEnd) {
+            // Phase 2: Gravity-accelerated descent locked mathematically onto the chute surface
+            const tSlide = Math.min((elapsed - tAppearEnd) / anim.current.slideDuration, 1.0);
+            const easeSlide = Math.pow(tSlide, 2.05);
+            const slideStartZ = startPos.z + 0.06;
+            const currZ = THREE.MathUtils.lerp(slideStartZ, SLIDE_EXIT_Z, easeSlide);
+            const currY = getSlideTopY(currZ) + PIECE_SLIDE_SURFACE_OFFSET;
+            const wobble = Math.sin(tSlide * 18) * tSlide;
+            const currX = startPos.x + wobble * 0.022;
+
+            ref.current.position.set(currX, currY, currZ);
+            // Default XYZ Euler order applies R_z yaw wobble flat on the chute FIRST, then R_x slope pitch
+            meshRef.current.rotation.set(
+              -Math.PI / 2 + SLIDE_SLOPE_ANGLE + Math.sin(tSlide * 38) * 0.012 * tSlide,
+              0,
+              wobble * 0.09,
             );
-            const angle = Math.atan2(stepHeight, stepDepth);
-            meshRef.current.rotation.x = -Math.PI / 2 + angle;
-            meshRef.current.rotation.y = Math.sin(tSlide * 40) * 0.12;
-            meshRef.current.rotation.z = 0;
-          } else if (t >= 0.6 && t < 0.8) {
-            const tSkid = (t - 0.6) / 0.2;
-            if (tSkid >= 0.9 && !collidedRef.current) {
+
+            if (shadowGroupRef.current) {
+              shadowGroupRef.current.visible = true;
+              shadowGroupRef.current.rotation.x = SLIDE_SLOPE_ANGLE;
+              shadowGroupRef.current.position.y = -0.002;
+              shadowGroupRef.current.scale.set(1, 1, 1);
+            }
+
+            if (!anim.current.slideSoundPlayed) {
+              anim.current.slideSoundPlayed = true;
+              soundEngine.play('slide');
+            }
+
+            // Framerate-independent billowing dust wake trailing behind the counter's rear edge
+            const speedNorm = tSlide;
+            anim.current.dustCarry += (22 + 52 * speedNorm) * dt;
+            while (anim.current.dustCarry >= 1) {
+              anim.current.dustCarry -= 1;
+              const side = Math.random() > 0.5 ? 1 : -1;
+              const lateral = side * (0.04 + Math.random() * 0.16);
+              const trailZ = currZ - 0.14 - Math.random() * 0.08;
+              const trailY = getSlideTopY(trailZ) + 0.025 + Math.random() * 0.035;
+              spawnDustPuff(
+                currX + lateral,
+                trailY,
+                trailZ,
+                side * (0.12 + Math.random() * 0.28) + (Math.random() - 0.5) * 0.14,
+                0.24 + Math.random() * 0.42 * (0.55 + speedNorm),
+                -(0.35 + Math.random() * 0.85 * (0.4 + speedNorm)),
+                0.085 + Math.random() * 0.045,
+                0.32 + Math.random() * 0.18 * (0.7 + speedNorm * 0.5),
+                0.68 + Math.random() * 0.34,
+                0.42 + Math.random() * 0.22,
+              );
+            }
+          } else if (elapsed < tSkidEnd) {
+            // Phase 3: Launch lip dust burst, skid arc across tabletop & Trivia deck impact
+            const lipY = getSlideTopY(SLIDE_EXIT_Z);
+            if (!anim.current.exitBurstDone) {
+              anim.current.exitBurstDone = true;
+              for (let k = 0; k < 10; k++) {
+                const spreadAngle = (k / 10) * Math.PI * 2 + Math.random() * 0.4;
+                const spd = 0.25 + Math.random() * 0.55;
+                spawnDustPuff(
+                  startPos.x + Math.cos(spreadAngle) * 0.1,
+                  lipY + 0.03 + Math.random() * 0.04,
+                  SLIDE_EXIT_Z - 0.05 + Math.sin(spreadAngle) * 0.08,
+                  Math.cos(spreadAngle) * spd,
+                  0.22 + Math.random() * 0.34,
+                  Math.sin(spreadAngle) * spd * 0.65 - 0.2,
+                  0.1 + Math.random() * 0.05,
+                  0.38 + Math.random() * 0.18,
+                  0.72 + Math.random() * 0.32,
+                  0.46 + Math.random() * 0.18,
+                );
+              }
+            }
+
+            const tSkid = Math.min((elapsed - tSlideEnd) / skidDuration, 1.0);
+            const skidStartY = lipY + PIECE_SLIDE_SURFACE_OFFSET;
+            const arc = Math.sin(tSkid * Math.PI) * 0.24;
+            const currX = THREE.MathUtils.lerp(startPos.x, 0.0, tSkid);
+            const currZ = THREE.MathUtils.lerp(SLIDE_EXIT_Z, 2.3, tSkid);
+            const baseY = THREE.MathUtils.lerp(skidStartY, 0.05, tSkid);
+            ref.current.position.set(currX, baseY + arc, currZ);
+
+            meshRef.current.rotation.set(
+              -Math.PI / 2 + SLIDE_SLOPE_ANGLE + tSkid * Math.PI * 4,
+              tSkid * Math.PI * 2,
+              tSkid * Math.PI,
+            );
+
+            if (shadowGroupRef.current) {
+              shadowGroupRef.current.visible = true;
+              shadowGroupRef.current.rotation.x = THREE.MathUtils.lerp(SLIDE_SLOPE_ANGLE, 0, Math.min(1, tSkid * 2.2));
+              shadowGroupRef.current.position.y = -arc - 0.005;
+              const spread = 1.0 + Math.min(arc, 0.6) * 0.38;
+              shadowGroupRef.current.scale.set(spread, 1, spread);
+            }
+
+            if (tSkid < 0.85) {
+              anim.current.dustCarry += 20 * dt;
+              while (anim.current.dustCarry >= 1) {
+                anim.current.dustCarry -= 1;
+                spawnDustPuff(
+                  currX + (Math.random() - 0.5) * 0.24,
+                  Math.max(0.04, baseY),
+                  currZ - 0.1,
+                  (Math.random() - 0.5) * 0.36,
+                  0.14 + Math.random() * 0.22,
+                  -0.28 - Math.random() * 0.3,
+                  0.08 + Math.random() * 0.04,
+                  0.3 + Math.random() * 0.14,
+                  0.58 + Math.random() * 0.26,
+                  0.36 + Math.random() * 0.16,
+                );
+              }
+            }
+
+            if (tSkid >= 0.88 && !collidedRef.current) {
               collidedRef.current = true;
               soundEngine.play('crash');
               triggerHapticImpact('heavy');
               onCollision?.();
+
+              // Radial crash dust cloud across tabletop around Trivia deck
+              for (let k = 0; k < 14; k++) {
+                const ang = (k / 14) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
+                const spd = 0.55 + Math.random() * 0.85;
+                spawnDustPuff(
+                  Math.cos(ang) * 0.12,
+                  0.07 + Math.random() * 0.05,
+                  2.3 + Math.sin(ang) * 0.12,
+                  Math.cos(ang) * spd,
+                  0.24 + Math.random() * 0.38,
+                  Math.sin(ang) * spd,
+                  0.12 + Math.random() * 0.06,
+                  0.46 + Math.random() * 0.22,
+                  0.78 + Math.random() * 0.36,
+                  0.48 + Math.random() * 0.18,
+                );
+              }
+
+              // Bright golden/coral impact sparks on collision
+              const sparks = sparkArrayRef.current;
+              for (let k = 0; k < 24 && sparks.length < MAX_SLIDE_SPARKS; k++) {
+                const speed = 1.6 + Math.random() * 2.2;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(Math.random() * 2 - 1);
+                sparks.push({
+                  pos: new THREE.Vector3(
+                    (Math.random() - 0.5) * 0.18,
+                    0.12 + Math.random() * 0.1,
+                    2.3 + (Math.random() - 0.5) * 0.18,
+                  ),
+                  vel: new THREE.Vector3(
+                    speed * Math.sin(phi) * Math.cos(theta),
+                    Math.abs(speed * Math.sin(phi) * Math.sin(theta)) + 0.75,
+                    speed * Math.cos(phi),
+                  ),
+                  age: 0,
+                  maxLife: 0.48 + Math.random() * 0.28,
+                  size: 0.045 + Math.random() * 0.04,
+                  color: Math.random() > 0.45 ? '#FFE66D' : '#FF6B6B',
+                });
+              }
+            }
+          } else {
+            // Phase 4: Recoil bounce back to base tier -1
+            const tBack = Math.min((elapsed - tSkidEnd) / returnDuration, 1.0);
+            const tBackEase = 1 - Math.pow(1 - tBack, 3);
+            const bounceArc = Math.sin(tBack * Math.PI) * 0.36;
+            const currX = THREE.MathUtils.lerp(0.0, endPos.x, tBackEase);
+            const currZ = THREE.MathUtils.lerp(2.3, endPos.z, tBackEase);
+            const baseY = THREE.MathUtils.lerp(0.05, endPos.y, tBackEase);
+            ref.current.position.set(currX, baseY + bounceArc, currZ);
+
+            meshRef.current.rotation.set(
+              THREE.MathUtils.lerp(-Math.PI / 2 + SLIDE_SLOPE_ANGLE + Math.PI * 4, -Math.PI / 2, tBackEase),
+              THREE.MathUtils.lerp(Math.PI * 2, 0, tBackEase),
+              THREE.MathUtils.lerp(Math.PI, 0, tBackEase),
+            );
+
+            if (shadowGroupRef.current) {
+              shadowGroupRef.current.visible = true;
+              shadowGroupRef.current.rotation.x = 0;
+              shadowGroupRef.current.position.y = -bounceArc - 0.005;
+              const spread = 1.0 + Math.min(bounceArc, 0.8) * 0.35;
+              shadowGroupRef.current.scale.set(spread, 1, spread);
             }
 
-            const skidStartPos = new THREE.Vector3(startPos.x, 0.31, 1.0);
-            const skidImpactPos = new THREE.Vector3(0.0, 0.05, 2.3);
-            ref.current.position.x = THREE.MathUtils.lerp(skidStartPos.x, skidImpactPos.x, tSkid);
-            ref.current.position.z = THREE.MathUtils.lerp(skidStartPos.z, skidImpactPos.z, tSkid);
-            const arc = Math.sin(tSkid * Math.PI) * 0.35;
-            ref.current.position.y =
-              THREE.MathUtils.lerp(skidStartPos.y, skidImpactPos.y, tSkid) + arc;
-            const angle = Math.atan2(stepHeight, stepDepth);
-            meshRef.current.rotation.x = -Math.PI / 2 + angle + tSkid * Math.PI * 4;
-            meshRef.current.rotation.y = tSkid * Math.PI * 2;
-            meshRef.current.rotation.z = tSkid * Math.PI;
-          } else {
-            const tBack = (t - 0.8) / 0.2;
-            const tBackEase = 1 - Math.pow(1 - tBack, 3);
-            const skidImpactPos = new THREE.Vector3(0.0, 0.05, 2.3);
-            ref.current.position.x = THREE.MathUtils.lerp(skidImpactPos.x, endPos.x, tBackEase);
-            ref.current.position.z = THREE.MathUtils.lerp(skidImpactPos.z, endPos.z, tBackEase);
-            const bounceArc = Math.sin(tBack * Math.PI) * 0.45;
-            ref.current.position.y =
-              THREE.MathUtils.lerp(skidImpactPos.y, endPos.y, tBackEase) + bounceArc;
-            const angle = Math.atan2(stepHeight, stepDepth);
-            meshRef.current.rotation.x = THREE.MathUtils.lerp(
-              -Math.PI / 2 + angle + Math.PI * 4,
-              -Math.PI / 2,
-              tBackEase,
-            );
-            meshRef.current.rotation.y = THREE.MathUtils.lerp(Math.PI * 2, 0, tBackEase);
-            meshRef.current.rotation.z = THREE.MathUtils.lerp(Math.PI, 0, tBackEase);
-          }
+            if (elapsed >= totalDuration) {
+              anim.current.active = false;
+              ref.current.position.copy(endPos);
+              meshRef.current.rotation.set(-Math.PI / 2, 0, 0);
+              if (shadowGroupRef.current) {
+                shadowGroupRef.current.rotation.x = 0;
+                shadowGroupRef.current.position.y = -0.006;
+                shadowGroupRef.current.scale.set(1, 1, 1);
+              }
+              rippleStartRef.current = performance.now();
 
-          if (t >= 1.0) {
-            anim.current.active = false;
-            ref.current.position.copy(endPos);
-            meshRef.current.rotation.set(-Math.PI / 2, 0, 0);
-            rippleStartRef.current = performance.now();
+              // Soft settling dust puffs around base tier -1 landing
+              for (let k = 0; k < 6; k++) {
+                const ang = (k / 6) * Math.PI * 2 + Math.random() * 0.5;
+                spawnDustPuff(
+                  endPos.x + Math.cos(ang) * 0.14,
+                  endPos.y + 0.04,
+                  endPos.z + Math.sin(ang) * 0.14,
+                  Math.cos(ang) * 0.35,
+                  0.1 + Math.random() * 0.12,
+                  Math.sin(ang) * 0.35,
+                  0.075,
+                  0.26,
+                  0.52 + Math.random() * 0.18,
+                  0.38,
+                );
+              }
+            }
           }
         } else {
           const duration = 0.8;
@@ -2551,6 +3452,41 @@ function Piece({
       }
     }
 
+    // Keep token contact shadow & turn beacon pinned to the stair surface when idle or jumping
+    if (shadowGroupRef.current && ref.current) {
+      if (!anim.current.active || !anim.current.isSlideAnimation) {
+        shadowGroupRef.current.rotation.x = 0;
+        let lift = 0;
+        if (!anim.current.active) {
+          lift = Math.max(0, ref.current.position.y - anim.current.end.y);
+        } else {
+          const elapsed = (performance.now() - anim.current.startTime) / 1000.0;
+          const t = Math.min(elapsed / 0.8, 1.0);
+          lift = Math.sin(t * Math.PI) * 0.8;
+        }
+        shadowGroupRef.current.visible = true;
+        shadowGroupRef.current.position.y = -lift - 0.005;
+        const spread = 1.0 + Math.min(lift, 0.8) * 0.35;
+        shadowGroupRef.current.scale.set(spread, 1, spread);
+        const heightFade = 1 / (1 + lift * 2.6);
+        if (shadowCoreMatRef.current) {
+          shadowCoreMatRef.current.opacity = (isObsidian ? 0.72 : 0.64) * heightFade;
+        }
+        if (shadowSoftMatRef.current) {
+          shadowSoftMatRef.current.opacity = (isObsidian ? 0.54 : 0.46) * heightFade;
+        }
+      } else {
+        const lift = Math.max(0, -(shadowGroupRef.current.position.y + 0.005));
+        const heightFade = 1 / (1 + lift * 2.6);
+        if (shadowCoreMatRef.current) {
+          shadowCoreMatRef.current.opacity = (isObsidian ? 0.72 : 0.64) * heightFade;
+        }
+        if (shadowSoftMatRef.current) {
+          shadowSoftMatRef.current.opacity = (isObsidian ? 0.54 : 0.46) * heightFade;
+        }
+      }
+    }
+
     // Active turn beacon halo ring rotation & pulse
     if (beaconRef.current) {
       const showBeacon = isActive || isFrozen;
@@ -2581,96 +3517,106 @@ function Piece({
       }
     }
 
-    const list = particleArrayRef.current;
-    let writeIdx = 0;
-    for (let i = 0; i < list.length; i++) {
-      const p = list[i];
-      p.life -= delta * 1.8;
-      if (p.life <= 0) continue;
-      p.pos.x += p.vel.x * delta;
-      p.pos.y += p.vel.y * delta;
-      p.pos.z += p.vel.z * delta;
-      p.vel.y -= delta * 0.5;
-      list[writeIdx++] = p;
+    // Update volumetric camera-billboarded dust puffs (zero per-frame heap allocations)
+    const dustList = dustArrayRef.current;
+    const drag = Math.exp(-dt * 2.7);
+    let dustWrite = 0;
+    for (let i = 0; i < dustList.length; i++) {
+      const p = dustList[i];
+      p.age += dt;
+      if (p.age >= p.maxLife) continue;
+      p.vel.multiplyScalar(drag);
+      p.vel.y += dt * 0.14;
+      p.pos.x += p.vel.x * dt + Math.sin(p.age * 5.0 + p.seed) * 0.08 * dt;
+      p.pos.y = Math.max(0.03, p.pos.y + p.vel.y * dt);
+      p.pos.z += p.vel.z * dt;
+      p.rot += p.rotSpeed * dt;
+      dustList[dustWrite++] = p;
     }
-    list.length = writeIdx;
+    dustList.length = dustWrite;
 
-    if (anim.current.active && anim.current.isSlideAnimation && ref.current) {
-      const duration = 3.5;
-      const now = performance.now();
-      const elapsed = (now - anim.current.startTime) / 1000.0;
-      const t = Math.min(elapsed / duration, 1.0);
-
-      if (t < 0.5) {
-        const count = Math.random() > 0.3 ? 2 : 1;
-        for (let k = 0; k < count && list.length < MAX_SLIDE_PARTICLES; k++) {
-          const spawnPos = ref.current.position
-            .clone()
-            .add(new THREE.Vector3((Math.random() - 0.5) * 0.3, -0.15, (Math.random() - 0.5) * 0.3));
-          list.push({
-            pos: spawnPos,
-            vel: new THREE.Vector3(
-              (Math.random() - 0.5) * 0.4,
-              Math.random() * 0.5 + 0.2,
-              -Math.random() * 0.8 - 0.2,
-            ),
-            life: 1.0,
-            size: 0.08 + Math.random() * 0.08,
-            color: Math.random() > 0.6 ? '#E5E5E5' : '#CCCCCC',
-          });
-        }
-      } else if (t >= 0.5 && t < 0.75) {
-        for (let k = 0; k < 4 && list.length < MAX_SLIDE_PARTICLES; k++) {
-          const spawnPos = ref.current.position
-            .clone()
-            .add(
-              new THREE.Vector3(
-                (Math.random() - 0.5) * 0.2,
-                (Math.random() - 0.5) * 0.2,
-                (Math.random() - 0.5) * 0.2,
-              ),
-            );
-          const speed = 1.5 + Math.random() * 2.0;
-          const theta = Math.random() * Math.PI * 2;
-          const phi = Math.acos(Math.random() * 2 - 1);
-          list.push({
-            pos: spawnPos,
-            vel: new THREE.Vector3(
-              speed * Math.sin(phi) * Math.cos(theta),
-              Math.abs(speed * Math.sin(phi) * Math.sin(theta)) + 0.5,
-              speed * Math.cos(phi),
-            ),
-            life: 0.8 + Math.random() * 0.4,
-            size: 0.04 + Math.random() * 0.05,
-            color: Math.random() > 0.5 ? '#FFE66D' : '#FF6B6B',
-          });
-        }
-      }
-    }
-
-    const instMesh = slideParticlesRef.current;
-    if (instMesh) {
-      if (list.length === 0) {
-        instMesh.visible = false;
+    const dustMesh = dustMeshRef.current;
+    if (dustMesh) {
+      if (dustList.length === 0) {
+        dustMesh.visible = false;
       } else {
-        instMesh.visible = true;
+        dustMesh.visible = true;
         const originX = ref.current ? ref.current.position.x : 0;
         const originY = ref.current ? ref.current.position.y : 0;
         const originZ = ref.current ? ref.current.position.z : 0;
-        const count = Math.min(list.length, MAX_SLIDE_PARTICLES);
+        const count = Math.min(dustList.length, MAX_DUST_PUFFS);
+        const alphaArr = alphaAttr.array as Float32Array;
+        const tintArr = tintAttr.array as Float32Array;
+
         for (let i = 0; i < count; i++) {
-          const p = list[i];
-          const s = Math.max(0.001, p.size * Math.min(1, p.life));
+          const p = dustList[i];
+          const ageNorm = THREE.MathUtils.clamp(p.age / p.maxLife, 0, 1);
+          const expandEase = 1 - Math.pow(1 - ageNorm, 2);
+          const sc = THREE.MathUtils.lerp(p.startSize, p.endSize, expandEase);
+          const fadeIn = THREE.MathUtils.smoothstep(ageNorm, 0.0, 0.14);
+          const fadeOut = Math.pow(1 - ageNorm, 1.45);
+          const alpha = fadeIn * fadeOut * p.maxAlpha;
+
           particleDummy.position.set(p.pos.x - originX, p.pos.y - originY, p.pos.z - originZ);
-          particleDummy.scale.set(s, s, s);
+          particleDummy.quaternion.copy(state.camera.quaternion);
+          particleDummy.rotateZ(p.rot);
+          particleDummy.scale.set(sc, sc, 1);
           particleDummy.updateMatrix();
-          instMesh.setMatrixAt(i, particleDummy.matrix);
+          dustMesh.setMatrixAt(i, particleDummy.matrix);
+
+          alphaArr[i] = alpha;
           particleColor.set(p.color);
-          instMesh.setColorAt(i, particleColor);
+          tintArr[i * 3] = particleColor.r;
+          tintArr[i * 3 + 1] = particleColor.g;
+          tintArr[i * 3 + 2] = particleColor.b;
         }
-        instMesh.count = count;
-        instMesh.instanceMatrix.needsUpdate = true;
-        if (instMesh.instanceColor) instMesh.instanceColor.needsUpdate = true;
+        dustMesh.count = count;
+        dustMesh.instanceMatrix.needsUpdate = true;
+        alphaAttr.needsUpdate = true;
+        tintAttr.needsUpdate = true;
+      }
+    }
+
+    // Update crisp impact sparks
+    const sparkList = sparkArrayRef.current;
+    let sparkWrite = 0;
+    for (let i = 0; i < sparkList.length; i++) {
+      const sp = sparkList[i];
+      sp.age += dt;
+      if (sp.age >= sp.maxLife) continue;
+      sp.pos.x += sp.vel.x * dt;
+      sp.pos.y = Math.max(0.02, sp.pos.y + sp.vel.y * dt);
+      sp.pos.z += sp.vel.z * dt;
+      sp.vel.y -= dt * 5.2;
+      sparkList[sparkWrite++] = sp;
+    }
+    sparkList.length = sparkWrite;
+
+    const sparksMesh = sparksMeshRef.current;
+    if (sparksMesh) {
+      if (sparkList.length === 0) {
+        sparksMesh.visible = false;
+      } else {
+        sparksMesh.visible = true;
+        const originX = ref.current ? ref.current.position.x : 0;
+        const originY = ref.current ? ref.current.position.y : 0;
+        const originZ = ref.current ? ref.current.position.z : 0;
+        const count = Math.min(sparkList.length, MAX_SLIDE_SPARKS);
+        for (let i = 0; i < count; i++) {
+          const sp = sparkList[i];
+          const remain = Math.max(0, 1 - sp.age / sp.maxLife);
+          const sc = Math.max(0.001, sp.size * remain);
+          particleDummy.position.set(sp.pos.x - originX, sp.pos.y - originY, sp.pos.z - originZ);
+          particleDummy.rotation.set(sp.age * 10, sp.age * 12, 0);
+          particleDummy.scale.set(sc, sc * 1.4, sc);
+          particleDummy.updateMatrix();
+          sparksMesh.setMatrixAt(i, particleDummy.matrix);
+          particleColor.set(sp.color);
+          sparksMesh.setColorAt(i, particleColor);
+        }
+        sparksMesh.count = count;
+        sparksMesh.instanceMatrix.needsUpdate = true;
+        if (sparksMesh.instanceColor) sparksMesh.instanceColor.needsUpdate = true;
       }
     }
   });
@@ -2678,42 +3624,66 @@ function Piece({
   const beaconColor = isFrozen ? '#7DD3FC' : piece === 1 ? '#FFE66D' : '#FF6B6B';
 
   return (
-    <group ref={ref} position={[x, yPos + 0.01, z]}>
-      {/* Soft grounding contact shadow directly beneath piece (+ warm/coral glow on Obsidian frosted glass) */}
-      {shadowTex && (
-        <mesh position={[0, 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <circleGeometry args={[0.25, 24]} />
-          <meshBasicMaterial map={shadowTex} transparent opacity={0.48} depthWrite={false} />
-        </mesh>
-      )}
-      {isObsidian && (
-        <mesh position={[0, 0.006, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[0.76, 0.76]} />
+    <group ref={ref} position={initialPosRef.current}>
+      {/* Step-pinned dual-layer contact AO shadow beneath piece (tight dark core + soft outer penumbra) */}
+      <group ref={shadowGroupRef} position={[0, -0.006, 0]}>
+        {shadowTex && (
+          <>
+            <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[0.33, 28]} />
+              <meshBasicMaterial
+                ref={shadowSoftMatRef}
+                map={shadowTex}
+                transparent
+                opacity={isObsidian ? 0.52 : 0.44}
+                depthWrite={false}
+                polygonOffset
+                polygonOffsetFactor={-1}
+              />
+            </mesh>
+            <mesh position={[0, 0.003, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[0.21, 24]} />
+              <meshBasicMaterial
+                ref={shadowCoreMatRef}
+                map={shadowTex}
+                transparent
+                opacity={isObsidian ? 0.72 : 0.62}
+                depthWrite={false}
+                polygonOffset
+                polygonOffsetFactor={-2}
+              />
+            </mesh>
+          </>
+        )}
+        {isObsidian && (
+          <mesh position={[0, 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[0.76, 0.76]} />
+            <meshBasicMaterial
+              map={getSoftGlowDiscTexture(piece === 1 ? '#F59E0B' : '#FF4D5A')}
+              transparent
+              opacity={0.34}
+              depthWrite={false}
+              blending={THREE.AdditiveBlending}
+            />
+          </mesh>
+        )}
+        {/* Rotating turn beacon halo pinned cleanly on the step underneath active/frozen piece */}
+        <mesh
+          ref={beaconRef}
+          position={[0, 0.006, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          visible={false}
+        >
+          <ringGeometry args={[0.25, 0.31, 6]} />
           <meshBasicMaterial
-            map={getSoftGlowDiscTexture(piece === 1 ? '#F59E0B' : '#FF4D5A')}
+            color={beaconColor}
             transparent
-            opacity={0.34}
+            opacity={0.78}
             depthWrite={false}
-            blending={THREE.AdditiveBlending}
+            toneMapped={false}
           />
         </mesh>
-      )}
-      {/* Rotating turn beacon halo directly underneath active/frozen piece */}
-      <mesh
-        ref={beaconRef}
-        position={[0, 0.008, 0]}
-        rotation={[-Math.PI / 2, 0, 0]}
-        visible={false}
-      >
-        <ringGeometry args={[0.25, 0.31, 6]} />
-        <meshBasicMaterial
-          color={beaconColor}
-          transparent
-          opacity={0.78}
-          depthWrite={false}
-          toneMapped={false}
-        />
-      </mesh>
+      </group>
       {/* Tactile landing shockwave ripple */}
       <mesh
         ref={rippleRef}
@@ -2730,7 +3700,13 @@ function Piece({
           toneMapped={false}
         />
       </mesh>
-      <mesh ref={meshRef} rotation={[-Math.PI / 2, 0, 0]} scale={[1.5, 1.5, 1.5]} castShadow>
+      <mesh
+        ref={meshRef}
+        position={[0, 0.014, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        scale={[1.5, 1.5, 1.5]}
+        castShadow
+      >
         <extrudeGeometry args={[piece === 1 ? squareHoleShape : triangleHoleShape, extrudeSettings]} />
         <meshPhysicalMaterial
           color={piece === 1 ? '#FFE66D' : '#FF6B6B'}
@@ -2741,14 +3717,27 @@ function Piece({
         />
       </mesh>
       {isFrozen && <FreezeEffect />}
+      {/* Volumetric billowing dust wake (custom ShaderMaterial with per-instance alpha & tint) */}
       <instancedMesh
-        ref={slideParticlesRef}
-        args={[undefined, undefined, MAX_SLIDE_PARTICLES]}
+        ref={dustMeshRef}
+        args={[undefined, undefined, MAX_DUST_PUFFS]}
+        material={dustMaterial}
         visible={false}
         frustumCulled={false}
+        renderOrder={6}
       >
-        <boxGeometry args={[1, 1, 1]} />
-        <meshBasicMaterial transparent opacity={0.75} depthWrite={false} />
+        <planeGeometry ref={dustGeoRef} args={[1, 1]} />
+      </instancedMesh>
+      {/* Crisp impact sparks on Trivia deck crash */}
+      <instancedMesh
+        ref={sparksMeshRef}
+        args={[undefined, undefined, MAX_SLIDE_SPARKS]}
+        visible={false}
+        frustumCulled={false}
+        renderOrder={7}
+      >
+        <octahedronGeometry args={[0.5, 0]} />
+        <meshBasicMaterial transparent opacity={0.92} depthWrite={false} toneMapped={false} />
       </instancedMesh>
     </group>
   );
@@ -2758,7 +3747,7 @@ function FreezeEffect() {
   const ref = useRef<THREE.Mesh>(null);
   useFrame((_, delta) => {
     if (ref.current) {
-      ref.current.scale.lerp(new THREE.Vector3(1, 1, 1), delta * 5);
+      ref.current.scale.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, delta * 5));
       ref.current.rotation.y += delta * 0.5;
     }
   });
@@ -2862,6 +3851,7 @@ function DeckCard({
   triviaTexture,
   bonusTexture,
   deckType,
+  trayTopY = 0.01,
   isTopCardHighlighted = false,
 }: {
   index: number;
@@ -2869,11 +3859,15 @@ function DeckCard({
   triviaTexture: THREE.Texture;
   bonusTexture: THREE.Texture;
   deckType: 'trivia' | 'bonus';
+  trayTopY?: number;
   isTopCardHighlighted?: boolean;
 }) {
   const ref = useRef<THREE.Mesh>(null);
 
-  const standardPos = useMemo(() => new THREE.Vector3(0, 0.014 + index * 0.02, 0), [index]);
+  const standardPos = useMemo(
+    () => new THREE.Vector3(0, trayTopY + 0.007 + index * 0.019, 0),
+    [index, trayTopY],
+  );
   const standardRot = useMemo(
     () => new THREE.Euler(-Math.PI / 2, 0, (index - 5) * 0.015 + 0.04 * ((index % 3) - 1)),
     [index],
@@ -2884,26 +3878,28 @@ function DeckCard({
 
   const CARD_SCATTER_DATA = useMemo(
     () => [
-      { pos: new THREE.Vector3(-0.7, 0.005, 0.1), rot: new THREE.Euler(-Math.PI / 2, 0, 0.9) },
-      { pos: new THREE.Vector3(0.6, 0.005, 0.35), rot: new THREE.Euler(-Math.PI / 2, 0, -1.1) },
-      { pos: new THREE.Vector3(-0.3, 0.005, 0.55), rot: new THREE.Euler(-Math.PI / 2, 0.08, 0.4) },
-      { pos: new THREE.Vector3(0.9, 0.005, -0.45), rot: new THREE.Euler(-Math.PI / 2, -0.08, 1.7) },
-      { pos: new THREE.Vector3(-0.8, 0.005, 0.45), rot: new THREE.Euler(-Math.PI / 2, 0, -0.6) },
-      { pos: new THREE.Vector3(0.2, 0.005, -0.15), rot: new THREE.Euler(-Math.PI / 2, 0, 2.1) },
-      { pos: new THREE.Vector3(-0.45, 0.005, -0.65), rot: new THREE.Euler(-Math.PI / 2, 0, -1.8) },
-      { pos: new THREE.Vector3(0.45, 0.005, -0.55), rot: new THREE.Euler(-Math.PI / 2, 0.15, 0.6) },
-      { pos: new THREE.Vector3(-0.15, 0.005, 0.25), rot: new THREE.Euler(-Math.PI / 2, -0.15, -0.7) },
-      { pos: new THREE.Vector3(0.7, 0.005, 0.05), rot: new THREE.Euler(-Math.PI / 2, 0, 1.2) },
+      { pos: new THREE.Vector3(-0.7, 0.008, 0.1), rot: new THREE.Euler(-Math.PI / 2, 0, 0.9) },
+      { pos: new THREE.Vector3(0.6, 0.011, 0.35), rot: new THREE.Euler(-Math.PI / 2, 0, -1.1) },
+      { pos: new THREE.Vector3(-0.3, 0.014, 0.55), rot: new THREE.Euler(-Math.PI / 2, 0.08, 0.4) },
+      { pos: new THREE.Vector3(0.9, 0.008, -0.45), rot: new THREE.Euler(-Math.PI / 2, -0.08, 1.7) },
+      { pos: new THREE.Vector3(-0.8, 0.011, 0.45), rot: new THREE.Euler(-Math.PI / 2, 0, -0.6) },
+      { pos: new THREE.Vector3(0.2, 0.014, -0.15), rot: new THREE.Euler(-Math.PI / 2, 0, 2.1) },
+      { pos: new THREE.Vector3(-0.45, 0.008, -0.65), rot: new THREE.Euler(-Math.PI / 2, 0, -1.8) },
+      { pos: new THREE.Vector3(0.45, 0.011, -0.55), rot: new THREE.Euler(-Math.PI / 2, 0.15, 0.6) },
+      { pos: new THREE.Vector3(-0.15, 0.014, 0.25), rot: new THREE.Euler(-Math.PI / 2, -0.15, -0.7) },
+      { pos: new THREE.Vector3(0.7, 0.008, 0.05), rot: new THREE.Euler(-Math.PI / 2, 0, 1.2) },
     ],
     [],
   );
 
   useFrame((state, delta) => {
     if (!ref.current) return;
+    const kFast = Math.min(1, delta * 9);
+    const kHover = Math.min(1, delta * 6);
     if (scattered) {
-      ref.current.position.lerp(CARD_SCATTER_DATA[index % 10].pos, delta * 9);
+      ref.current.position.lerp(CARD_SCATTER_DATA[index % 10].pos, kFast);
       scratchQuat.setFromEuler(CARD_SCATTER_DATA[index % 10].rot);
-      ref.current.quaternion.slerp(scratchQuat, delta * 9);
+      ref.current.quaternion.slerp(scratchQuat, kFast);
       return;
     }
 
@@ -2911,13 +3907,13 @@ function DeckCard({
       const t = state.clock.getElapsedTime();
       scratchPos.set(standardPos.x, standardPos.y + 0.048 + Math.sin(t * 3.2) * 0.015, standardPos.z);
       scratchRot.set(standardRot.x + 0.045, standardRot.y, standardRot.z + Math.sin(t * 1.6) * 0.03);
-      ref.current.position.lerp(scratchPos, delta * 6);
+      ref.current.position.lerp(scratchPos, kHover);
       scratchQuat.setFromEuler(scratchRot);
-      ref.current.quaternion.slerp(scratchQuat, delta * 6);
+      ref.current.quaternion.slerp(scratchQuat, kHover);
     } else {
-      ref.current.position.lerp(standardPos, delta * 9);
+      ref.current.position.lerp(standardPos, kFast);
       scratchQuat.setFromEuler(standardRot);
-      ref.current.quaternion.slerp(scratchQuat, delta * 9);
+      ref.current.quaternion.slerp(scratchQuat, kFast);
     }
   });
 
@@ -2953,7 +3949,8 @@ function CardsDeck({
   const triviaTexture = useTexture(cardBackUrl);
   triviaTexture.colorSpace = THREE.SRGBColorSpace;
   const bonusTexture = useMemo(() => getBonusTexture(), []);
-  const shadowTex = useMemo(() => getSoftShadowTexture(), []);
+  const rectShadowSoft = useMemo(() => getRectContactShadowTexture('soft'), []);
+  const rectShadowTight = useMemo(() => getRectContactShadowTexture('tight'), []);
   const rimMatRef = useRef<THREE.MeshStandardMaterial>(null);
 
   const isObsidian = boardTheme === 'obsidian_glass';
@@ -2970,18 +3967,60 @@ function CardsDeck({
     }
   });
 
+  const trayW = isObsidian ? 0.78 : 0.7;
+  const trayD = isObsidian ? 0.98 : 0.87;
+  const trayTopY = isObsidian ? 0.015 : 0.01;
+  const trayTightW = (trayW + 0.04) / RECT_SHADOW_INNER_RATIO.tight;
+  const trayTightD = (trayD + 0.04) / RECT_SHADOW_INNER_RATIO.tight;
+  const traySoftW = (trayW + 0.1) / RECT_SHADOW_INNER_RATIO.soft;
+  const traySoftD = (trayD + 0.1) / RECT_SHADOW_INNER_RATIO.soft;
+  const stackTightW = 0.54 / RECT_SHADOW_INNER_RATIO.tight;
+  const stackTightD = 0.74 / RECT_SHADOW_INNER_RATIO.tight;
+
   return (
     <group position={position} rotation={rotation}>
-      {/* Soft grounding contact shadow beneath the card stack */}
-      <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[0.88, 1.08]} />
-        <meshBasicMaterial map={shadowTex} transparent opacity={isObsidian ? 0.52 : 0.42} depthWrite={false} />
+      {/* Two-layer calibrated rectangular contact AO grounding the card tray & stack onto the tabletop */}
+      <mesh position={[-0.025, 0.002, -0.02]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[traySoftW, traySoftD]} />
+        <meshBasicMaterial
+          map={rectShadowSoft}
+          transparent
+          opacity={isObsidian ? 0.64 : isToybox ? 0.42 : 0.56}
+          depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-1}
+        />
       </mesh>
+      <mesh position={[-0.01, 0.0028, -0.01]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[trayTightW, trayTightD]} />
+        <meshBasicMaterial
+          map={rectShadowTight}
+          transparent
+          opacity={isObsidian ? 0.68 : isToybox ? 0.46 : 0.64}
+          depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-2}
+        />
+      </mesh>
+      {/* Crisp inner contact shadow directly beneath the card stack resting on top of the tray */}
+      {!scattered && (
+        <mesh position={[-0.012, trayTopY + 0.001, -0.01]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[stackTightW, stackTightD]} />
+          <meshBasicMaterial
+            map={rectShadowTight}
+            transparent
+            opacity={isObsidian ? 0.62 : 0.54}
+            depthWrite={false}
+            polygonOffset
+            polygonOffsetFactor={-2}
+          />
+        </mesh>
+      )}
 
       <DeckDrawBurst position={[0, 0, 0]} triggerCount={drawBurstCount} color={rimColor} />
 
       {isObsidian ? (
-        <group position={[0, 0.006, 0]}>
+        <group key="tray-obsidian" position={[0, 0.006, 0]}>
           {/* Soft neon violet/cyan radial light pool cast onto the smoked glass */}
           <mesh position={[0, -0.003, 0]} rotation={[-Math.PI / 2, 0, 0]}>
             <planeGeometry args={[1.18, 1.38]} />
@@ -3011,7 +4050,7 @@ function CardsDeck({
           </mesh>
         </group>
       ) : isToybox ? (
-        <group position={[0, 0.002, 0]}>
+        <group key="tray-toybox" position={[0, 0.002, 0]}>
           <mesh position={[0, 0.002, 0]}>
             <boxGeometry args={[0.68, 0.008, 0.88]} />
             <meshStandardMaterial
@@ -3029,7 +4068,7 @@ function CardsDeck({
         </group>
       ) : (
         /* Tactile Boutique Tabletop: recessed forest-teal felt card tray with slim brushed-brass border */
-        <group position={[0, 0.002, 0]}>
+        <group key="tray-walnut" position={[0, 0.002, 0]}>
           <mesh position={[0, 0.002, 0]}>
             <boxGeometry args={[0.67, 0.008, 0.87]} />
             <meshStandardMaterial
@@ -3072,6 +4111,7 @@ function CardsDeck({
           triviaTexture={triviaTexture}
           bonusTexture={bonusTexture}
           deckType={deckType}
+          trayTopY={trayTopY}
           isTopCardHighlighted={highlighted && i === 9 && !scattered}
         />
       ))}
@@ -3092,33 +4132,37 @@ function MovingCard({ phase }: { phase: string }) {
     if (!ref.current || !childRef.current) return;
 
     if (phase === 'card_flying_in' || phase === 'answering' || phase === 'bot_answering') {
+      const k8 = Math.min(1, delta * 8);
+      const k6 = Math.min(1, delta * 6);
       const frontDist = 3.2;
       const camDir = new THREE.Vector3();
       camera.getWorldDirection(camDir);
       const targetPos = camera.position.clone().add(camDir.multiplyScalar(frontDist));
       targetPos.y += 0.5;
-      ref.current.position.lerp(targetPos, delta * 8);
-      ref.current.quaternion.slerp(camera.quaternion, delta * 8);
-      ref.current.scale.lerp(new THREE.Vector3(3.5, 3.5, 1), delta * 8);
-      childRef.current.rotation.y = THREE.MathUtils.lerp(childRef.current.rotation.y, 0, delta * 6);
+      ref.current.position.lerp(targetPos, k8);
+      ref.current.quaternion.slerp(camera.quaternion, k8);
+      ref.current.scale.lerp(new THREE.Vector3(3.5, 3.5, 1), k8);
+      childRef.current.rotation.y = THREE.MathUtils.lerp(childRef.current.rotation.y, 0, k6);
       ref.current.visible = true;
     } else if (phase === 'card_flying_to_player') {
+      const k12 = Math.min(1, delta * 12);
       const camDir = new THREE.Vector3();
       camera.getWorldDirection(camDir);
       const targetPos = camera.position
         .clone()
         .add(camDir.multiplyScalar(1))
         .add(new THREE.Vector3(0, -1, 0));
-      ref.current.position.lerp(targetPos, delta * 12);
+      ref.current.position.lerp(targetPos, k12);
       ref.current.rotation.x += delta * 10;
       ref.current.rotation.y += delta * 15;
-      ref.current.scale.lerp(new THREE.Vector3(0.5, 0.5, 0.5), delta * 12);
+      ref.current.scale.lerp(new THREE.Vector3(0.5, 0.5, 0.5), k12);
     } else if (phase === 'card_flying_out') {
+      const k6 = Math.min(1, delta * 6);
       const targetPos = new THREE.Vector3(10, 5, -5);
-      ref.current.position.lerp(targetPos, delta * 6);
+      ref.current.position.lerp(targetPos, k6);
       ref.current.rotation.x += delta * 8;
       ref.current.rotation.y += delta * 6;
-      ref.current.scale.lerp(new THREE.Vector3(1, 1, 1), delta * 6);
+      ref.current.scale.lerp(new THREE.Vector3(1, 1, 1), k6);
     } else {
       ref.current.position.copy(deckPos);
       ref.current.rotation.set(-Math.PI / 2, 0, 0);
