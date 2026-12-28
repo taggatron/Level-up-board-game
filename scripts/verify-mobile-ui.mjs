@@ -56,9 +56,12 @@ async function waitForHttp(url, timeoutMs = 20000) {
 }
 
 const port = await getFreePort();
+const localVite = path.join(root, 'node_modules', '.bin', 'vite');
 const server = spawn(
-  'npx',
-  ['vite', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
+  existsSync(localVite) ? localVite : 'npx',
+  existsSync(localVite)
+    ? ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort']
+    : ['vite', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
   { cwd: root, stdio: 'pipe' },
 );
 
@@ -105,8 +108,8 @@ try {
     args: ['--use-gl=angle', '--use-angle=swiftshader'],
   });
 
-  // 1. iPhone Portrait (393x852): Offline Solo vs Bot, Zero External Requests, Deck Picker, Trivia Modal, About & Privacy Reset
-  await check('iPhone Portrait (393x852): Zero external network requests, Deck Picker, Solo vs Bot full trivia turn, About & Privacy Reset', async () => {
+  // 1. iPhone Portrait (393x852): Offline Solo vs Bot, Zero External Requests, Deck Picker, Mobile Score Strip, Human + Bot Bonus Turn Race Guard, About & Privacy Reset
+  await check('iPhone Portrait (393x852): Zero external requests, Mobile HUD Score Strip, Solo + Bot Bonus turn handoff (no premature idle), About & Privacy Reset', async () => {
     const context = await createMobileContext(
       { width: 393, height: 852 },
       { top: 59, right: 0, bottom: 34, left: 0 },
@@ -138,12 +141,13 @@ try {
     await page.locator('#btn-deck-physics').click();
     await page.locator('#input-player1-name').fill('Tesla');
 
-    // Open About & Privacy modal -> test two-step Reset Data
+    // Open About & Privacy modal -> verify platform-neutral copy + test two-step Reset Data
     await page.locator('#btn-header-about-privacy').click();
     await page.locator('#about-privacy-title').waitFor({ state: 'visible' });
     const modalText = (await page.locator('[role="dialog"]').textContent()) || '';
     assert.ok(modalText.includes('Zero Cross-App Tracking'));
     assert.ok(modalText.includes('Version 1.0.0'));
+    assert.equal(modalText.includes('NSPrivacyTracking'), false, 'Shared UI should not expose raw iOS plist keys');
     await page.locator('#btn-reset-local-data').click();
     await page.locator('#btn-reset-local-data').click();
     assert.ok(((await page.locator('#btn-reset-local-data').textContent()) || '').includes('Reset Done'));
@@ -155,8 +159,9 @@ try {
     await page.locator('#btn-play-solo').click();
     await page.locator('#game-scene-viewport').waitFor({ state: 'visible' });
     await page.locator('#btn-start-turn').waitFor({ state: 'visible' });
+    await page.locator('#hud-score-mobile').waitFor({ state: 'visible' });
 
-    // Draw trivia card -> wait for Trivia modal -> verify unclipped -> answer option 0
+    // Turn 0 (Player 1): draw card -> answer -> wait until Bot's turn (turnCount === 1)
     await page.locator('#btn-start-turn').click();
     await page.locator('#trivia-card-modal').waitFor({ state: 'visible', timeout: 8000 });
     await page.locator('#trivia-question-text').waitFor({ state: 'visible' });
@@ -168,6 +173,36 @@ try {
 
     await page.locator('#trivia-card-modal button[data-option-index="0"]').click();
     await page.locator('#trivia-card-modal').waitFor({ state: 'hidden', timeout: 8000 });
+    await page.waitForFunction(() => JSON.parse(window.render_game_to_text()).turnCount === 1, {
+      timeout: 8000,
+    });
+
+    // Turn 1 (Bot turn + Human Bonus Chance): answer quickly and assert #btn-start-turn NEVER reappears on turnCount=1
+    await page.locator('#btn-start-turn').waitFor({ state: 'visible', timeout: 6000 });
+    await page.locator('#btn-start-turn').click();
+    await page.locator('#trivia-card-modal').waitFor({ state: 'visible', timeout: 8000 });
+    await page.locator('#btn-skip-bonus').waitFor({ state: 'visible' });
+    await page.locator('#trivia-card-modal button[data-option-index="0"]').click();
+
+    let sawBotAnswering = false;
+    let prematureIdleOnBotTurn = false;
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      const snap = await page.evaluate(() => ({
+        state: JSON.parse(window.render_game_to_text()),
+        btnVisible: Boolean(document.getElementById('btn-start-turn')),
+      }));
+      if (snap.state.phase === 'bot_answering') sawBotAnswering = true;
+      if (snap.state.turnCount === 1 && (snap.state.phase === 'idle' || snap.btnVisible)) {
+        prematureIdleOnBotTurn = true;
+      }
+      if (snap.state.turnCount === 2 && snap.state.phase === 'idle') break;
+      await page.waitForTimeout(150);
+    }
+    const afterBotState = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert.equal(sawBotAnswering, true, 'Bot turn should transition cleanly through bot_answering after human bonus answer');
+    assert.equal(prematureIdleOnBotTurn, false, 'Bot turn must never flash back to idle / READY button before turnCount advances');
+    assert.equal(afterBotState.turnCount, 2, 'Turn count should advance cleanly from 1 to 2 after Bot turn');
 
     // Return to main menu cleanly
     await page.locator('#btn-hud-leave').click();
@@ -245,7 +280,7 @@ try {
 
       const clipped = await page.evaluate(() => {
         const bad = [];
-        for (const id of ['btn-hud-mute', 'btn-hud-about', 'btn-hud-leave', 'btn-start-turn']) {
+        for (const id of ['btn-hud-mute', 'btn-hud-about', 'btn-hud-leave', 'btn-start-turn', 'hud-turn-banner']) {
           const el = document.getElementById(id);
           if (!el) continue;
           const r = el.getBoundingClientRect();

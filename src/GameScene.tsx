@@ -1430,7 +1430,7 @@ const getBonusTexture = () => {
       ctx.strokeStyle = '#FFFFFF';
       ctx.stroke();
 
-      ctx.font = '900 110px system-ui, -apple-system, sans-serif';
+      ctx.font = '900 110px Fredoka, system-ui, sans-serif';
       ctx.fillStyle = '#FFE66D';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';

@@ -165,7 +165,7 @@ check('Play Store metadata satisfies Google Play character limits and avoids com
   const fullMatch = meta.match(/## Full Description\n\n([\s\S]*?)\n---/);
   assert.ok(fullMatch && fullMatch[1].trim().length >= 200 && fullMatch[1].trim().length <= 4000);
 
-  const forbidden = /\b(Apple|App Store|TestFlight|iPhone|iPad|iOS|NSPrivacyTracking)\b/i;
+  const forbidden = /(?<!-)\b(Apple(?!-system)|App Store|TestFlight|iPhone|iPad|iOS|NSPrivacyTracking)\b/i;
   for (const f of [
     'src/App.tsx',
     'src/GameScene.tsx',
