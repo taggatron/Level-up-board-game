@@ -697,14 +697,60 @@ interface DustSeed {
   colorHex: string;
 }
 
+export function AdaptivePerformanceMonitor({ minDpr = 1 }: { minDpr?: number }) {
+  const { gl } = useThree();
+  const stateRef = useRef({
+    emaMs: 16.6,
+    windowElapsed: 0,
+    slowWindows: 0,
+    stepDowns: 0,
+  });
+
+  useFrame((_, delta) => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (delta <= 0 || delta > 0.1) return;
+
+    const s = stateRef.current;
+    if (s.stepDowns >= 2) return;
+
+    const ms = delta * 1000;
+    s.emaMs = s.emaMs * 0.92 + ms * 0.08;
+    s.windowElapsed += delta;
+
+    if (s.windowElapsed >= 2.0) {
+      s.windowElapsed = 0;
+      if (s.emaMs > 30) {
+        s.slowWindows += 1;
+        if (s.slowWindows >= 2) {
+          s.slowWindows = 0;
+          const current = gl.getPixelRatio();
+          const next = Math.max(minDpr, Number((current - 0.25).toFixed(2)));
+          if (next < current) {
+            gl.setPixelRatio(next);
+            s.stepDowns += 1;
+          } else {
+            s.stepDowns = 2;
+          }
+        }
+      } else {
+        s.slowWindows = 0;
+      }
+    }
+  });
+
+  return null;
+}
+
 export function AmbientStardustField({
   accentColor,
   isVictory,
   boardTheme = 'sunlit_wood',
+  densityScale = 1,
 }: {
   accentColor: string;
   isVictory: boolean;
   boardTheme?: BoardThemeId;
+  densityScale?: number;
 }) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
@@ -712,8 +758,9 @@ export function AmbientStardustField({
   const isLight = boardTheme === 'sunlit_wood' || boardTheme === 'toybox_bright';
   const isObsidian = boardTheme === 'obsidian_glass';
 
-  const activeCount =
+  const baseCount =
     boardTheme === 'obsidian_glass' ? 16 : boardTheme === 'toybox_bright' ? 26 : 22;
+  const activeCount = Math.max(8, Math.min(MAX_STARDUST_COUNT, Math.round(baseCount * densityScale)));
 
   const seeds = useMemo<DustSeed[]>(() => {
     const palette =
@@ -1089,13 +1136,16 @@ export function BoardClimbSurge({
 }
 
 const CROWN_FOUNTAIN_COUNT = 24;
+const CROWN_UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 
 export function VictoryCrownSpectacle({
   position,
   active,
+  particleScale = 1,
 }: {
   position: [number, number, number];
   active: boolean;
+  particleScale?: number;
 }) {
   const rootRef = useRef<THREE.Group>(null);
   const crownRef = useRef<THREE.Group>(null);
@@ -1104,6 +1154,10 @@ export function VictoryCrownSpectacle({
   const ring3Ref = useRef<THREE.Group>(null);
   const fountainRef = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
+  const activeFountainCount = Math.max(
+    8,
+    Math.min(CROWN_FOUNTAIN_COUNT, Math.round(CROWN_FOUNTAIN_COUNT * particleScale)),
+  );
 
   const fountainSeeds = useMemo(
     () =>
@@ -1121,12 +1175,19 @@ export function VictoryCrownSpectacle({
 
   const spireAngles = useMemo(() => [0, 1, 2, 3, 4].map((i) => (i / 5) * Math.PI * 2), []);
 
+  useEffect(() => {
+    if (active && rootRef.current) {
+      rootRef.current.scale.set(0.01, 0.01, 0.01);
+      rootRef.current.position.set(position[0], position[1], position[2]);
+    }
+  }, [active, position]);
+
   useFrame((state, delta) => {
     if (!active) return;
     const t = state.clock.getElapsedTime();
 
     if (rootRef.current) {
-      rootRef.current.scale.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, delta * 3.5));
+      rootRef.current.scale.lerp(CROWN_UNIT_SCALE, Math.min(1, delta * 3.5));
       rootRef.current.position.y = position[1] + Math.sin(t * 1.9) * 0.08;
     }
     if (crownRef.current) {
@@ -1137,7 +1198,8 @@ export function VictoryCrownSpectacle({
     if (ring3Ref.current) ring3Ref.current.rotation.y += delta * 0.55;
 
     if (fountainRef.current) {
-      for (let i = 0; i < CROWN_FOUNTAIN_COUNT; i++) {
+      fountainRef.current.count = activeFountainCount;
+      for (let i = 0; i < activeFountainCount; i++) {
         const s = fountainSeeds[i];
         const p = (t * s.speed + s.phase) % 1.0;
         const a = s.ang + t * 0.4;
@@ -1152,10 +1214,15 @@ export function VictoryCrownSpectacle({
     }
   });
 
-  if (!active) return null;
-
+  // Always keep mounted so geometries & shaders are pre-warmed (zero compile stall on victory frame)
   return (
-    <group ref={rootRef} position={position} scale={[0.01, 0.01, 0.01]} name="victory-crown-spectacle">
+    <group
+      ref={rootRef}
+      position={position}
+      scale={[0.01, 0.01, 0.01]}
+      visible={active}
+      name="victory-crown-spectacle"
+    >
       {/* Sculpted gleaming 3D Golden Crown */}
       <group ref={crownRef}>
         <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
@@ -1235,8 +1302,6 @@ export function VictoryCrownSpectacle({
         <octahedronGeometry args={[0.04, 0]} />
         <meshBasicMaterial color="#FDE047" transparent opacity={0.9} depthWrite={false} toneMapped={false} />
       </instancedMesh>
-
-      <pointLight color="#FBBF24" intensity={2.4} distance={4.5} decay={2} />
     </group>
   );
 }

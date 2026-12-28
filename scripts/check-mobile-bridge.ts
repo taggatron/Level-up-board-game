@@ -19,6 +19,7 @@ import {
   isRequiresRecentLoginError,
   OperationType,
 } from '../src/lib/firebase.ts';
+import { resolveGraphicsProfile } from '../src/game/graphicsProfile.ts';
 import {
   buildResolvedExportOptionsPlist,
   computeNextBuildNumber,
@@ -44,6 +45,59 @@ async function test(name: string, fn: () => void | Promise<void>) {
 await test('APP_VERSION and APP_BUILD are valid semver/integer strings', () => {
   assert.match(APP_VERSION, /^\d+\.\d+\.\d+$/);
   assert.match(APP_BUILD, /^[1-9]\d*$/);
+});
+
+await test('resolveGraphicsProfile tunes DPR, shadows, AA & particles across desktop, iOS, Android & reduced motion', () => {
+  const desktop = resolveGraphicsProfile({
+    platform: 'web',
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15',
+    hardwareConcurrency: 10,
+  });
+  assert.equal(desktop.tier, 'high');
+  assert.deepEqual(desktop.dpr, [1, 2]);
+  assert.equal(desktop.shadowMapSize, 1024);
+  assert.equal(desktop.antialias, true);
+  assert.equal(desktop.useDeskBumpMap, true);
+
+  const iphone = resolveGraphicsProfile({
+    platform: 'ios',
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
+    maxTouchPoints: 5,
+  });
+  assert.equal(iphone.tier, 'medium');
+  assert.deepEqual(iphone.dpr, [1, 1.5]);
+  assert.equal(iphone.shadowMapSize, 512);
+  assert.equal(iphone.roundedBoxSmoothness, 2);
+  assert.equal(iphone.useClearcoat, false);
+
+  const androidMid = resolveGraphicsProfile({
+    platform: 'android',
+    userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36',
+    deviceMemoryGb: 8,
+    hardwareConcurrency: 8,
+  });
+  assert.equal(androidMid.tier, 'medium');
+  assert.deepEqual(androidMid.dpr, [1, 1.5]);
+  assert.equal(androidMid.shadowMapSize, 512);
+
+  const androidLow = resolveGraphicsProfile({
+    platform: 'android',
+    userAgent: 'Mozilla/5.0 (Linux; Android 12; Moto G) AppleWebKit/537.36',
+    deviceMemoryGb: 2,
+    hardwareConcurrency: 4,
+  });
+  assert.equal(androidLow.tier, 'low');
+  assert.deepEqual(androidLow.dpr, [1, 1.25]);
+  assert.equal(androidLow.antialias, false);
+  assert.equal(androidLow.useDeskBumpMap, false);
+
+  const reduced = resolveGraphicsProfile({
+    platform: 'ios',
+    prefersReducedMotion: true,
+  });
+  assert.equal(reduced.tier, 'low');
+  assert.equal(reduced.reducedMotion, true);
+  assert.equal(reduced.confettiCount, 0);
 });
 
 await test('hideNativeSplashScreen and initNativeMobileExperience handle native lifecycle & Android back button', async () => {

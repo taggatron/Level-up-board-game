@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, Suspense } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls, useTexture, RoundedBox, Trail } from '@react-three/drei';
+import { OrbitControls, useTexture, RoundedBox } from '@react-three/drei';
 import * as THREE from 'three';
 import { MoveRight, RotateCcw, Home, Sun, Moon, Gem, Sparkles, Lock, Check, Star } from 'lucide-react';
 import confetti from 'canvas-confetti';
@@ -19,6 +19,7 @@ import {
 import { pickTurnQuestion, type QuestionSetKey } from './game/localGameEngine';
 import type { Question } from './questions';
 import {
+  AdaptivePerformanceMonitor,
   AmbientStardustField,
   BoardClimbSurge,
   DeckDrawBurst,
@@ -30,6 +31,10 @@ import {
   StudioEnvironment,
   VictoryCrownSpectacle,
 } from './components/BoardEnvironment';
+import {
+  getRuntimeGraphicsProfile,
+  type GraphicsProfile,
+} from './game/graphicsProfile';
 import {
   BOARD_THEMES,
   getBoardThemeDef,
@@ -120,7 +125,13 @@ const extrudeSettings = {
   bevelThickness: 0.01,
 };
 
-function DeskMaterial() {
+function DeskMaterial({
+  useBumpMap = true,
+  anisotropy = 4,
+}: {
+  useBumpMap?: boolean;
+  anisotropy?: number;
+}) {
   const [diff, disp, rough] = useTexture([diffUrl, dispUrl, roughUrl]);
 
   useMemo(() => {
@@ -128,18 +139,19 @@ function DeskMaterial() {
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
       tex.repeat.set(2, 2);
+      tex.anisotropy = anisotropy;
     });
     diff.colorSpace = THREE.SRGBColorSpace;
     disp.colorSpace = THREE.NoColorSpace;
     rough.colorSpace = THREE.NoColorSpace;
-  }, [diff, disp, rough]);
+  }, [diff, disp, rough, anisotropy]);
 
   return (
     <meshPhysicalMaterial
       map={diff}
       color="#F2E4D4"
-      bumpMap={disp}
-      bumpScale={0.012}
+      bumpMap={useBumpMap ? disp : null}
+      bumpScale={useBumpMap ? 0.012 : 0}
       roughnessMap={rough}
       roughness={0.86}
       metalness={0.0}
@@ -249,6 +261,7 @@ export function GameScene({
   const [isBoardPickerOpen, setIsBoardPickerOpen] = useState(false);
   const [isTriviaDeckScattered, setIsTriviaDeckScattered] = useState(false);
   const [drawBurstCount, setDrawBurstCount] = useState(0);
+  const graphicsProfile = useMemo(() => getRuntimeGraphicsProfile(), []);
   const [climbSurgeState, setClimbSurgeState] = useState<{
     key: number;
     color: string;
@@ -326,11 +339,16 @@ export function GameScene({
     if (status === 'finished' && winner) {
       let confettiCanvas: HTMLCanvasElement | null = null;
       let confettiRunner: ReturnType<typeof confetti.create> | null = null;
+      let secondBurstTimer: number | null = null;
       let cleanupTimer: number | null = null;
 
       const startTimer = window.setTimeout(() => {
         soundEngine.play('victory');
         triggerHapticNotification('success');
+
+        if (graphicsProfile.reducedMotion || graphicsProfile.confettiCount <= 0) {
+          return;
+        }
 
         confettiCanvas = document.createElement('canvas');
         confettiCanvas.style.position = 'fixed';
@@ -342,12 +360,34 @@ export function GameScene({
         document.body.appendChild(confettiCanvas);
 
         confettiRunner = confetti.create(confettiCanvas, { resize: true });
+        const total = graphicsProfile.confettiCount;
+        const firstCount = Math.ceil(total * 0.55);
+        const secondCount = Math.max(0, total - firstCount);
+
+        // Staggered lightweight bursts keep frame times smooth on mobile GPUs
         confettiRunner({
-          particleCount: 130,
-          spread: 160,
-          origin: { y: 0.6 },
+          particleCount: firstCount,
+          spread: 115,
+          startVelocity: 38,
+          ticks: 135,
+          origin: { y: 0.58 },
           colors: ['#FFE66D', '#FF6B6B', '#4ECDC4'],
+          disableForReducedMotion: true,
         });
+
+        if (secondCount > 0) {
+          secondBurstTimer = window.setTimeout(() => {
+            confettiRunner?.({
+              particleCount: secondCount,
+              spread: 135,
+              startVelocity: 32,
+              ticks: 120,
+              origin: { y: 0.54 },
+              colors: ['#FFE66D', '#FF6B6B', '#4ECDC4'],
+              disableForReducedMotion: true,
+            });
+          }, 380);
+        }
 
         cleanupTimer = window.setTimeout(() => {
           try {
@@ -358,11 +398,12 @@ export function GameScene({
           } catch {
             // ignore cleanup errors
           }
-        }, 4500);
-      }, 900);
+        }, 4200);
+      }, 550);
 
       return () => {
         window.clearTimeout(startTimer);
+        if (secondBurstTimer !== null) window.clearTimeout(secondBurstTimer);
         if (cleanupTimer !== null) window.clearTimeout(cleanupTimer);
         try {
           confettiRunner?.reset();
@@ -374,7 +415,7 @@ export function GameScene({
         }
       };
     }
-  }, [status, winner]);
+  }, [status, winner, graphicsProfile.reducedMotion, graphicsProfile.confettiCount]);
 
   useEffect(() => {
     if (status === 'playing' || status === 'finished') {
@@ -590,11 +631,29 @@ export function GameScene({
     >
       <Canvas
         shadows={{ type: THREE.PCFShadowMap }}
-        dpr={[1, 2]}
+        dpr={graphicsProfile.dpr}
         camera={{ position: [5.77, 3.16, 14.43], fov: 45 }}
-        gl={{ antialias: true, powerPreference: 'high-performance' }}
+        gl={{
+          antialias: graphicsProfile.antialias,
+          powerPreference: 'high-performance',
+          stencil: false,
+          depth: true,
+          alpha: false,
+        }}
+        onCreated={({ gl }) => {
+          const canvas = gl.domElement;
+          const handleContextLost = (e: Event) => {
+            e.preventDefault();
+          };
+          const handleContextRestored = () => {
+            gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, graphicsProfile.dpr[1]));
+          };
+          canvas.addEventListener('webglcontextlost', handleContextLost, false);
+          canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
+        }}
       >
         <Suspense fallback={null}>
+          <AdaptivePerformanceMonitor minDpr={1} />
           <IntroCameraAnimation setIsIntroDone={setIntroDone} />
           <color attach="background" args={[deckTheme.skyCorner]} />
           <fog
@@ -649,8 +708,8 @@ export function GameScene({
                     : '#FFE8C8'
             }
             castShadow
-            shadow-mapSize={[1024, 1024]}
-            shadow-radius={4}
+            shadow-mapSize={[graphicsProfile.shadowMapSize, graphicsProfile.shadowMapSize]}
+            shadow-radius={graphicsProfile.shadowRadius}
             shadow-camera-left={-3.9}
             shadow-camera-right={3.9}
             shadow-camera-top={3.9}
@@ -692,6 +751,7 @@ export function GameScene({
           <ActiveTurnSpotLight
             activePlayerIndex={activePlayerIndex}
             isPlaying={status === 'playing'}
+            isVictory={status === 'finished'}
           />
 
           {/* Calm floating science background tailored per board */}
@@ -704,6 +764,7 @@ export function GameScene({
             accentColor={deckTheme.accent}
             isVictory={status === 'finished'}
             boardTheme={boardTheme}
+            densityScale={graphicsProfile.stardustScale}
           />
           <ShootingComets accentColor={deckTheme.accent} boardTheme={boardTheme} />
 
@@ -714,7 +775,7 @@ export function GameScene({
                 key="table-obsidian"
                 args={[6, 0.18, 6]}
                 radius={0.08}
-                smoothness={4}
+                smoothness={graphicsProfile.roundedBoxSmoothness}
                 receiveShadow
                 castShadow
                 position={[0, -0.09, 0]}
@@ -733,7 +794,7 @@ export function GameScene({
                 key="table-toybox"
                 args={[6, 0.2, 6]}
                 radius={0.1}
-                smoothness={4}
+                smoothness={graphicsProfile.roundedBoxSmoothness}
                 receiveShadow
                 castShadow
                 position={[0, -0.1, 0]}
@@ -745,12 +806,15 @@ export function GameScene({
                 key="table-walnut"
                 args={[6, 0.2, 6]}
                 radius={0.05}
-                smoothness={4}
+                smoothness={graphicsProfile.roundedBoxSmoothness}
                 receiveShadow
                 castShadow
                 position={[0, -0.1, 0]}
               >
-                <DeskMaterial />
+                <DeskMaterial
+                  useBumpMap={graphicsProfile.useDeskBumpMap}
+                  anisotropy={graphicsProfile.anisotropy}
+                />
               </RoundedBox>
             )}
 
@@ -762,7 +826,11 @@ export function GameScene({
               boardTheme={boardTheme}
             />
 
-            {status === 'finished' && <FireworkMotes />}
+            <FireworkSpectacle
+              active={status === 'finished' && !graphicsProfile.reducedMotion}
+              rocketCount={graphicsProfile.fireworkCount}
+              sparksPerRocket={graphicsProfile.fireworkSparksPerRocket}
+            />
             <BoardClimbSurge
               triggerKey={climbSurgeState.key}
               color={climbSurgeState.color}
@@ -776,6 +844,7 @@ export function GameScene({
               activePlayerIndex={activePlayerIndex}
               isVictory={status === 'finished'}
               boardTheme={boardTheme}
+              graphicsProfile={graphicsProfile}
               onCollision={() => setIsTriviaDeckScattered(true)}
               onPieceLanded={(pIdx, pos) => {
                 setClimbSurgeState((prev) => ({
@@ -1815,24 +1884,44 @@ function getTierBadgeTexture(label: string, bgColor: string, textColor: string):
 function ActiveTurnSpotLight({
   activePlayerIndex,
   isPlaying,
+  isVictory = false,
 }: {
   activePlayerIndex: number;
   isPlaying: boolean;
+  isVictory?: boolean;
 }) {
   const lightRef = useRef<THREE.PointLight>(null);
-  const targetColor = useMemo(
+  const playerColor = useMemo(
     () => new THREE.Color(activePlayerIndex === 0 ? '#FFE66D' : '#FF6B6B'),
     [activePlayerIndex],
   );
+  const victoryColor = useMemo(() => new THREE.Color('#FFE66D'), []);
 
   useFrame((state, delta) => {
     if (!lightRef.current) return;
     const k = Math.min(1, delta * 4.5);
+    const t = state.clock.getElapsedTime();
+    if (isVictory) {
+      // Reuse the single always-mounted point light to warmly illuminate the summit & crown
+      // (zero runtime NUM_POINT_LIGHTS changes -> zero WebGL shader recompilation stalls!)
+      lightRef.current.position.x = THREE.MathUtils.lerp(lightRef.current.position.x, 0, k);
+      lightRef.current.position.y = THREE.MathUtils.lerp(lightRef.current.position.y, 2.6, k);
+      lightRef.current.position.z = THREE.MathUtils.lerp(lightRef.current.position.z, -1.2, k);
+      lightRef.current.intensity = THREE.MathUtils.lerp(
+        lightRef.current.intensity,
+        1.5 + Math.sin(t * 3.5) * 0.35,
+        k,
+      );
+      lightRef.current.color.lerp(victoryColor, k);
+      return;
+    }
     const targetX = activePlayerIndex === 0 ? -1.0 : 1.0;
-    const targetIntensity = isPlaying ? 0.52 + Math.sin(state.clock.getElapsedTime() * 3.0) * 0.12 : 0.12;
+    const targetIntensity = isPlaying ? 0.52 + Math.sin(t * 3.0) * 0.12 : 0.12;
     lightRef.current.position.x = THREE.MathUtils.lerp(lightRef.current.position.x, targetX, k);
+    lightRef.current.position.y = THREE.MathUtils.lerp(lightRef.current.position.y, 2.2, k);
+    lightRef.current.position.z = THREE.MathUtils.lerp(lightRef.current.position.z, 0.25, k);
     lightRef.current.intensity = THREE.MathUtils.lerp(lightRef.current.intensity, targetIntensity, k);
-    lightRef.current.color.lerp(targetColor, k);
+    lightRef.current.color.lerp(playerColor, k);
   });
 
   return (
@@ -1840,7 +1929,7 @@ function ActiveTurnSpotLight({
       ref={lightRef}
       position={[0, 2.2, 0.25]}
       intensity={0.45}
-      distance={5.5}
+      distance={6.0}
       decay={2}
       color="#FFE66D"
     />
@@ -2421,12 +2510,6 @@ function SummitTrophy({
         <torusGeometry args={[0.3, 0.018, 10, 40]} />
         <meshBasicMaterial color="#FFF3B0" transparent opacity={0.85} toneMapped={false} />
       </mesh>
-      <pointLight
-        color="#FFE66D"
-        intensity={isVictory ? 2.2 : 0.9}
-        distance={3.8}
-        decay={2}
-      />
     </group>
   );
 }
@@ -2487,6 +2570,7 @@ function Board({
   activePlayerIndex = -1,
   isVictory = false,
   boardTheme = 'sunlit_wood',
+  graphicsProfile,
   onCollision,
   onPieceLanded,
 }: {
@@ -2497,6 +2581,7 @@ function Board({
   activePlayerIndex?: number;
   isVictory?: boolean;
   boardTheme?: BoardThemeId;
+  graphicsProfile: GraphicsProfile;
   onCollision?: () => void;
   onPieceLanded?: (playerIndex: number, pos: [number, number, number]) => void;
 }) {
@@ -2586,7 +2671,7 @@ function Board({
           <RoundedBox
             args={[width, h, stepDepth * 0.95]}
             radius={0.05}
-            smoothness={4}
+            smoothness={graphicsProfile.roundedBoxSmoothness}
             receiveShadow
             castShadow
             position={[0, yCenter, 0]}
@@ -2613,7 +2698,7 @@ function Board({
                 opacity={1}
                 roughness={isToybox ? 0.64 : 0.54}
                 metalness={0.04}
-                clearcoat={isToybox ? 0.06 : 0.14}
+                clearcoat={graphicsProfile.useClearcoat ? (isToybox ? 0.06 : 0.14) : 0}
                 clearcoatRoughness={0.52}
                 envMapIntensity={0.55}
               />
@@ -2683,7 +2768,7 @@ function Board({
             <RoundedBox
               args={[stepWidth, h, stepDepth * 0.95]}
               radius={0.055}
-              smoothness={4}
+              smoothness={graphicsProfile.roundedBoxSmoothness}
               receiveShadow
               castShadow
               position={[0, yCenter, 0]}
@@ -2710,7 +2795,7 @@ function Board({
                   opacity={1}
                   roughness={0.64}
                   metalness={0.0}
-                  clearcoat={0.06}
+                  clearcoat={graphicsProfile.useClearcoat ? 0.06 : 0}
                   clearcoatRoughness={0.55}
                   envMapIntensity={0.5}
                 />
@@ -2722,7 +2807,7 @@ function Board({
                   opacity={1}
                   roughness={0.54}
                   metalness={0.04}
-                  clearcoat={0.14}
+                  clearcoat={graphicsProfile.useClearcoat ? 0.14 : 0}
                   clearcoatRoughness={0.52}
                   envMapIntensity={0.55}
                 />
@@ -2870,18 +2955,18 @@ function Board({
         />
       )}
 
-      {/* Sculpted golden Victory Crown spectacle when match finishes; subtle star on Toybox idle */}
-      {isVictory ? (
-        <VictoryCrownSpectacle
-          position={[0, stepHeight * 4 + 1.05, 1.0 - 3 * stepDepth]}
-          active
-        />
-      ) : isToybox ? (
+      {/* Pre-warmed golden Victory Crown spectacle (visible only on finish -> 0ms compile spike!) */}
+      <VictoryCrownSpectacle
+        position={[0, stepHeight * 4 + 1.05, 1.0 - 3 * stepDepth]}
+        active={isVictory}
+        particleScale={graphicsProfile.stardustScale}
+      />
+      {!isVictory && isToybox && (
         <SummitTrophy
           position={[0, stepHeight * 4 + 0.58, 1.0 - 3 * stepDepth]}
           isVictory={false}
         />
-      ) : null}
+      )}
 
       {generateSteps(0)}
       {generateSteps(1)}
@@ -2904,6 +2989,7 @@ function Board({
             isSloping={slopes[pIdx]}
             isObsidian={isObsidian}
             boardTheme={boardTheme}
+            maxDustPuffs={graphicsProfile.maxDustPuffs}
             shadowTex={shadowTex}
             onCollision={onCollision}
             onLanded={(pos) => onPieceLanded?.(pIdx, pos)}
@@ -2988,6 +3074,7 @@ function Piece({
   isSloping = false,
   isObsidian = false,
   boardTheme = 'sunlit_wood',
+  maxDustPuffs = MAX_DUST_PUFFS,
   shadowTex,
   onCollision,
   onLanded,
@@ -3001,6 +3088,7 @@ function Piece({
   isSloping?: boolean;
   isObsidian?: boolean;
   boardTheme?: BoardThemeId;
+  maxDustPuffs?: number;
   shadowTex?: THREE.CanvasTexture;
   onCollision?: () => void;
   onLanded?: (pos: [number, number, number]) => void;
@@ -3089,7 +3177,7 @@ function Piece({
     maxAlpha: number,
   ) => {
     const list = dustArrayRef.current;
-    if (list.length >= MAX_DUST_PUFFS) return;
+    if (list.length >= Math.min(maxDustPuffs, MAX_DUST_PUFFS)) return;
     const palette = DUST_PALETTES[boardTheme];
     list.push({
       pos: new THREE.Vector3(px, Math.max(0.03, py), pz),
@@ -3755,25 +3843,31 @@ function Piece({
   );
 }
 
+const FREEZE_UNIT_SCALE = new THREE.Vector3(1, 1, 1);
+
 function FreezeEffect() {
   const ref = useRef<THREE.Mesh>(null);
   useFrame((_, delta) => {
     if (ref.current) {
-      ref.current.scale.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, delta * 5));
+      ref.current.scale.lerp(FREEZE_UNIT_SCALE, Math.min(1, delta * 5));
       ref.current.rotation.y += delta * 0.5;
     }
   });
+  // Glossy translucent frosted-ice shell (avoids `transmission` full-screen extra render pass on mobile!)
   return (
     <mesh ref={ref} position={[0, 0.15, 0]} scale={[0, 0, 0]}>
       <dodecahedronGeometry args={[0.3, 1]} />
       <meshPhysicalMaterial
-        color="#E0FFFF"
+        color="#CFFAFE"
+        emissive="#38BDF8"
+        emissiveIntensity={0.22}
         transparent
-        opacity={0.6}
-        roughness={0.1}
-        transmission={0.9}
-        thickness={0.5}
-        ior={1.3}
+        opacity={0.5}
+        roughness={0.12}
+        metalness={0.15}
+        clearcoat={0.85}
+        clearcoatRoughness={0.1}
+        depthWrite={false}
       />
     </mesh>
   );
@@ -3904,13 +3998,22 @@ function DeckCard({
     [],
   );
 
+  const settledRef = useRef(true);
+
+  useEffect(() => {
+    settledRef.current = false;
+  }, [scattered, isTopCardHighlighted]);
+
   useFrame((state, delta) => {
     if (!ref.current) return;
+    if (!scattered && !isTopCardHighlighted && settledRef.current) return;
+
     const kFast = Math.min(1, delta * 9);
     const kHover = Math.min(1, delta * 6);
     if (scattered) {
-      ref.current.position.lerp(CARD_SCATTER_DATA[index % 10].pos, kFast);
-      scratchQuat.setFromEuler(CARD_SCATTER_DATA[index % 10].rot);
+      const target = CARD_SCATTER_DATA[index % 10];
+      ref.current.position.lerp(target.pos, kFast);
+      scratchQuat.setFromEuler(target.rot);
       ref.current.quaternion.slerp(scratchQuat, kFast);
       return;
     }
@@ -3926,11 +4029,22 @@ function DeckCard({
       ref.current.position.lerp(standardPos, kFast);
       scratchQuat.setFromEuler(standardRot);
       ref.current.quaternion.slerp(scratchQuat, kFast);
+      if (ref.current.position.distanceToSquared(standardPos) < 0.000004) {
+        ref.current.position.copy(standardPos);
+        ref.current.quaternion.copy(scratchQuat);
+        settledRef.current = true;
+      }
     }
   });
 
   return (
-    <mesh ref={ref} position={standardPos} rotation={standardRot} castShadow receiveShadow>
+    <mesh
+      ref={ref}
+      position={standardPos}
+      rotation={standardRot}
+      castShadow={index === 9 || scattered}
+      receiveShadow
+    >
       <boxGeometry args={[0.5, 0.7, 0.01]} />
       <meshStandardMaterial color="#FFFFFF" roughness={0.8} />
       <mesh position={[0, 0, 0.006]}>
@@ -4138,7 +4252,18 @@ function MovingCard({ phase }: { phase: string }) {
   const triviaTexture = useTexture(cardBackUrl);
   triviaTexture.colorSpace = THREE.SRGBColorSpace;
 
-  const deckPos = useMemo(() => new THREE.Vector3(0, 0.2, 2.3), []);
+  const scratch = useMemo(
+    () => ({
+      deckPos: new THREE.Vector3(0, 0.2, 2.3),
+      camDir: new THREE.Vector3(),
+      targetPos: new THREE.Vector3(),
+      flyOutPos: new THREE.Vector3(10, 5, -5),
+      scaleBig: new THREE.Vector3(3.5, 3.5, 1),
+      scaleSmall: new THREE.Vector3(0.5, 0.5, 0.5),
+      scaleOne: new THREE.Vector3(1, 1, 1),
+    }),
+    [],
+  );
 
   useFrame((_, delta) => {
     if (!ref.current || !childRef.current) return;
@@ -4146,39 +4271,33 @@ function MovingCard({ phase }: { phase: string }) {
     if (phase === 'card_flying_in' || phase === 'answering' || phase === 'bot_answering') {
       const k8 = Math.min(1, delta * 8);
       const k6 = Math.min(1, delta * 6);
-      const frontDist = 3.2;
-      const camDir = new THREE.Vector3();
-      camera.getWorldDirection(camDir);
-      const targetPos = camera.position.clone().add(camDir.multiplyScalar(frontDist));
-      targetPos.y += 0.5;
-      ref.current.position.lerp(targetPos, k8);
+      camera.getWorldDirection(scratch.camDir);
+      scratch.targetPos.copy(camera.position).addScaledVector(scratch.camDir, 3.2);
+      scratch.targetPos.y += 0.5;
+      ref.current.position.lerp(scratch.targetPos, k8);
       ref.current.quaternion.slerp(camera.quaternion, k8);
-      ref.current.scale.lerp(new THREE.Vector3(3.5, 3.5, 1), k8);
+      ref.current.scale.lerp(scratch.scaleBig, k8);
       childRef.current.rotation.y = THREE.MathUtils.lerp(childRef.current.rotation.y, 0, k6);
       ref.current.visible = true;
     } else if (phase === 'card_flying_to_player') {
       const k12 = Math.min(1, delta * 12);
-      const camDir = new THREE.Vector3();
-      camera.getWorldDirection(camDir);
-      const targetPos = camera.position
-        .clone()
-        .add(camDir.multiplyScalar(1))
-        .add(new THREE.Vector3(0, -1, 0));
-      ref.current.position.lerp(targetPos, k12);
+      camera.getWorldDirection(scratch.camDir);
+      scratch.targetPos.copy(camera.position).addScaledVector(scratch.camDir, 1);
+      scratch.targetPos.y -= 1;
+      ref.current.position.lerp(scratch.targetPos, k12);
       ref.current.rotation.x += delta * 10;
       ref.current.rotation.y += delta * 15;
-      ref.current.scale.lerp(new THREE.Vector3(0.5, 0.5, 0.5), k12);
+      ref.current.scale.lerp(scratch.scaleSmall, k12);
     } else if (phase === 'card_flying_out') {
       const k6 = Math.min(1, delta * 6);
-      const targetPos = new THREE.Vector3(10, 5, -5);
-      ref.current.position.lerp(targetPos, k6);
+      ref.current.position.lerp(scratch.flyOutPos, k6);
       ref.current.rotation.x += delta * 8;
       ref.current.rotation.y += delta * 6;
-      ref.current.scale.lerp(new THREE.Vector3(1, 1, 1), k6);
+      ref.current.scale.lerp(scratch.scaleOne, k6);
     } else {
-      ref.current.position.copy(deckPos);
+      ref.current.position.copy(scratch.deckPos);
       ref.current.rotation.set(-Math.PI / 2, 0, 0);
-      ref.current.scale.set(1, 1, 1);
+      ref.current.scale.copy(scratch.scaleOne);
       childRef.current.rotation.y = Math.PI;
       ref.current.visible = false;
     }
@@ -4204,165 +4323,189 @@ function MovingCard({ phase }: { phase: string }) {
   );
 }
 
-function FireworkMote({
-  x,
-  z,
-  delay,
-  color,
-  targetY,
-  size = 0.05,
-}: {
-  x: number;
-  z: number;
-  delay: number;
-  color: string;
-  targetY: number;
-  size?: number;
-}) {
-  const ref = useRef<THREE.Group>(null);
-  const particlesRef = useRef<THREE.InstancedMesh>(null);
-  const timeRef = useRef(0);
-  const [isFlying, setIsFlying] = useState(false);
-  const isFlyingRef = useRef(false);
+const FIREWORK_PRESETS = [
+  { x: -1.6, z: -2.0, delay: 0.0, color: '#4ECDC4', targetY: 4.0 },
+  { x: -0.8, z: -2.0, delay: 0.55, color: '#FFE66D', targetY: 3.5 },
+  { x: 0.0, z: -2.0, delay: 0.25, color: '#FF6B6B', targetY: 4.9 },
+  { x: 0.8, z: -2.0, delay: 0.8, color: '#A8E6CF', targetY: 3.2 },
+  { x: 1.6, z: -2.0, delay: 0.4, color: '#FFD3B6', targetY: 4.4 },
+] as const;
 
-  const fireworkDummy = useMemo(() => new THREE.Object3D(), []);
-  const particleVels = useMemo(() => {
-    const vels = [];
-    for (let i = 0; i < 40; i++) {
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
-      const speed = 2 + Math.random() * 4;
-      vels.push(
-        new THREE.Vector3(
-          Math.sin(phi) * Math.cos(theta) * speed,
-          Math.sin(phi) * Math.sin(theta) * speed,
-          Math.cos(phi) * speed,
-        ),
-      );
+const FIREWORK_TRAIL_BEADS = 7;
+const FIREWORK_NODES_PER_ROCKET = 1 + FIREWORK_TRAIL_BEADS;
+const MAX_FIREWORK_ROCKETS = FIREWORK_PRESETS.length;
+const MAX_FIREWORK_ROCKET_INSTANCES = MAX_FIREWORK_ROCKETS * FIREWORK_NODES_PER_ROCKET;
+const MAX_FIREWORK_SPARKS_PER_ROCKET = 32;
+const MAX_FIREWORK_SPARK_INSTANCES = MAX_FIREWORK_ROCKETS * MAX_FIREWORK_SPARKS_PER_ROCKET;
+
+/**
+ * Zero-stall batched firework spectacle:
+ * - Always mounted (pre-warmed GPU buffers & shaders before victory)
+ * - ZERO dynamic <pointLight>s (prevents NUM_POINT_LIGHTS shader recompilation!)
+ * - ZERO Drei <Trail> mounts or React setState inside useFrame
+ * - Just 2 instanced draw calls total for all rockets, glowing analytic tails & burst sparks
+ */
+function FireworkSpectacle({
+  active,
+  rocketCount = 5,
+  sparksPerRocket = 32,
+}: {
+  active: boolean;
+  rocketCount?: number;
+  sparksPerRocket?: number;
+}) {
+  const rocketsMeshRef = useRef<THREE.InstancedMesh>(null);
+  const sparksMeshRef = useRef<THREE.InstancedMesh>(null);
+  const timeRef = useRef(0);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+
+  const clampedRockets = Math.max(1, Math.min(MAX_FIREWORK_ROCKETS, rocketCount));
+  const clampedSparks = Math.max(8, Math.min(MAX_FIREWORK_SPARKS_PER_ROCKET, sparksPerRocket));
+
+  // Deterministic velocity seeds (zero Math.random allocations on mount/re-render)
+  const sparkVels = useMemo(() => {
+    let seed = 918273;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const arr = new Float32Array(MAX_FIREWORK_SPARK_INSTANCES * 3);
+    for (let i = 0; i < MAX_FIREWORK_SPARK_INSTANCES; i++) {
+      const theta = rand() * Math.PI * 2;
+      const phi = Math.acos(2 * rand() - 1);
+      const speed = 1.9 + rand() * 3.6;
+      arr[i * 3] = Math.sin(phi) * Math.cos(theta) * speed;
+      arr[i * 3 + 1] = Math.sin(phi) * Math.sin(theta) * speed;
+      arr[i * 3 + 2] = Math.cos(phi) * speed;
     }
-    return vels;
+    return arr;
   }, []);
 
-  useFrame((_, delta) => {
-    timeRef.current += delta;
-    const t = timeRef.current;
-    const cycleLen = 4;
-    const gt = t % cycleLen;
-
-    if (gt >= delay && gt < delay + 1.5) {
-      if (!isFlyingRef.current) {
-        isFlyingRef.current = true;
-        setIsFlying(true);
+  useEffect(() => {
+    const color = new THREE.Color();
+    if (rocketsMeshRef.current) {
+      for (let r = 0; r < MAX_FIREWORK_ROCKETS; r++) {
+        color.set(FIREWORK_PRESETS[r].color);
+        for (let b = 0; b < FIREWORK_NODES_PER_ROCKET; b++) {
+          rocketsMeshRef.current.setColorAt(r * FIREWORK_NODES_PER_ROCKET + b, color);
+        }
       }
-    } else if (isFlyingRef.current) {
-      isFlyingRef.current = false;
-      setIsFlying(false);
+      if (rocketsMeshRef.current.instanceColor) {
+        rocketsMeshRef.current.instanceColor.needsUpdate = true;
+      }
     }
+    if (sparksMeshRef.current) {
+      for (let r = 0; r < MAX_FIREWORK_ROCKETS; r++) {
+        color.set(FIREWORK_PRESETS[r].color);
+        for (let s = 0; s < MAX_FIREWORK_SPARKS_PER_ROCKET; s++) {
+          sparksMeshRef.current.setColorAt(r * MAX_FIREWORK_SPARKS_PER_ROCKET + s, color);
+        }
+      }
+      if (sparksMeshRef.current.instanceColor) {
+        sparksMeshRef.current.instanceColor.needsUpdate = true;
+      }
+    }
+  }, []);
 
-    if (gt < delay) {
-      if (ref.current) {
-        ref.current.visible = false;
-        ref.current.position.set(x, 0, z);
-      }
-      if (particlesRef.current) particlesRef.current.visible = false;
-    } else if (gt < delay + 1.5) {
-      if (ref.current) {
-        ref.current.visible = true;
-        const progress = (gt - delay) / 1.5;
-        const easeProgress = progress * (2 - progress);
-        ref.current.position.set(x, easeProgress * targetY, z);
-      }
-      if (particlesRef.current) particlesRef.current.visible = false;
-    } else {
-      if (ref.current) ref.current.visible = false;
-      if (particlesRef.current) {
-        particlesRef.current.visible = true;
-        const explodedTime = gt - (delay + 1.5);
-        if (explodedTime < 1.5) {
-          const animProgress = explodedTime / 1.5;
-          for (let i = 0; i < 40; i++) {
-            const vel = particleVels[i];
-            const pX = x + vel.x * explodedTime;
-            const pY = targetY + vel.y * explodedTime - 3.5 * explodedTime * explodedTime;
-            const pZ = z + vel.z * explodedTime;
-            fireworkDummy.position.set(pX, pY, pZ);
-            const pScale = Math.max(0, 1 - animProgress);
-            fireworkDummy.scale.set(pScale, pScale, pScale);
-            fireworkDummy.updateMatrix();
-            particlesRef.current.setMatrixAt(i, fireworkDummy.matrix);
+  useEffect(() => {
+    if (active) {
+      timeRef.current = 0;
+    }
+  }, [active]);
+
+  useFrame((_, delta) => {
+    if (!active) return;
+    const rocketsInst = rocketsMeshRef.current;
+    const sparksInst = sparksMeshRef.current;
+    if (!rocketsInst || !sparksInst) return;
+
+    timeRef.current += Math.min(delta, 0.05);
+    const cycleLen = 4.0;
+    const t = timeRef.current;
+
+    let rIdx = 0;
+    let sIdx = 0;
+
+    for (let r = 0; r < clampedRockets; r++) {
+      const m = FIREWORK_PRESETS[r];
+      const gt = (t + m.delay) % cycleLen;
+
+      if (gt < 1.35) {
+        // Ascending rocket head + smooth analytic glowing tail beads
+        const progress = gt / 1.35;
+        for (let b = 0; b < FIREWORK_NODES_PER_ROCKET; b++) {
+          const p = Math.max(0, progress - b * 0.042);
+          if (b > 0 && p <= 0.001) {
+            dummy.scale.set(0, 0, 0);
+          } else {
+            const ease = p * (2 - p);
+            const frac = 1 - b / FIREWORK_NODES_PER_ROCKET;
+            const sc = b === 0 ? 1.15 : 0.35 + frac * frac * 0.7;
+            dummy.position.set(m.x, ease * m.targetY, m.z);
+            dummy.scale.set(sc, b === 0 ? sc : sc * 1.45, sc);
           }
-          particlesRef.current.instanceMatrix.needsUpdate = true;
-          const mat = particlesRef.current.material as THREE.MeshBasicMaterial;
-          mat.opacity = Math.max(0, 1 - Math.pow(animProgress, 2));
-          mat.transparent = true;
-        } else {
-          particlesRef.current.visible = false;
+          dummy.updateMatrix();
+          rocketsInst.setMatrixAt(rIdx++, dummy.matrix);
+        }
+      } else {
+        for (let b = 0; b < FIREWORK_NODES_PER_ROCKET; b++) {
+          dummy.scale.set(0, 0, 0);
+          dummy.updateMatrix();
+          rocketsInst.setMatrixAt(rIdx++, dummy.matrix);
+        }
+      }
+
+      if (gt >= 1.35 && gt < 2.85) {
+        const explodedTime = gt - 1.35;
+        const animProgress = explodedTime / 1.5;
+        const pScale = Math.max(0.001, (1 - animProgress) * 1.25);
+        const velBase = r * MAX_FIREWORK_SPARKS_PER_ROCKET * 3;
+        const gravY = 3.2 * explodedTime * explodedTime;
+
+        for (let s = 0; s < clampedSparks; s++) {
+          const vo = velBase + s * 3;
+          dummy.position.set(
+            m.x + sparkVels[vo] * explodedTime,
+            m.targetY + sparkVels[vo + 1] * explodedTime - gravY,
+            m.z + sparkVels[vo + 2] * explodedTime,
+          );
+          dummy.scale.set(pScale, pScale, pScale);
+          dummy.updateMatrix();
+          sparksInst.setMatrixAt(sIdx++, dummy.matrix);
+        }
+      } else {
+        for (let s = 0; s < clampedSparks; s++) {
+          dummy.scale.set(0, 0, 0);
+          dummy.updateMatrix();
+          sparksInst.setMatrixAt(sIdx++, dummy.matrix);
         }
       }
     }
+
+    rocketsInst.count = rIdx;
+    rocketsInst.instanceMatrix.needsUpdate = true;
+    sparksInst.count = sIdx;
+    sparksInst.instanceMatrix.needsUpdate = true;
   });
 
   return (
-    <group>
-      <group ref={ref}>
-        <pointLight distance={10} intensity={0.5} color={color} decay={2.5} />
-        {isFlying && (
-          <Trail
-            target={ref}
-            width={size * 5}
-            color={new THREE.Color(color)}
-            length={20}
-            attenuation={(t) => t * t}
-          >
-            <mesh>
-              <sphereGeometry args={[size, 16, 16]} />
-              <meshBasicMaterial color={color} toneMapped={false} />
-              <mesh>
-                <sphereGeometry args={[size * 1.8, 16, 16]} />
-                <meshBasicMaterial color={color} transparent opacity={0.3} toneMapped={false} />
-              </mesh>
-            </mesh>
-          </Trail>
-        )}
-        {!isFlying && (
-          <mesh>
-            <sphereGeometry args={[size, 16, 16]} />
-            <meshBasicMaterial color={color} toneMapped={false} />
-            <mesh>
-              <sphereGeometry args={[size * 1.8, 16, 16]} />
-              <meshBasicMaterial color={color} transparent opacity={0.3} toneMapped={false} />
-            </mesh>
-          </mesh>
-        )}
-      </group>
-      <instancedMesh ref={particlesRef} args={[undefined, undefined, 40]}>
-        <sphereGeometry args={[0.04, 8, 8]} />
-        <meshBasicMaterial color={color} transparent opacity={1} toneMapped={false} />
+    <group visible={active} name="victory-fireworks-spectacle">
+      <instancedMesh
+        ref={rocketsMeshRef}
+        args={[undefined, undefined, MAX_FIREWORK_ROCKET_INSTANCES]}
+        frustumCulled={false}
+      >
+        <sphereGeometry args={[0.048, 8, 8]} />
+        <meshBasicMaterial transparent opacity={0.92} depthWrite={false} toneMapped={false} />
       </instancedMesh>
-    </group>
-  );
-}
-
-function FireworkMotes() {
-  const motes = [
-    { x: -1.6, delay: 0.0, color: '#4ECDC4', targetY: 4.0 },
-    { x: -0.8, delay: 0.5, color: '#FFE66D', targetY: 3.5 },
-    { x: 0.0, delay: 0.2, color: '#FF6B6B', targetY: 5.0 },
-    { x: 0.8, delay: 0.7, color: '#A8E6CF', targetY: 3.0 },
-    { x: 1.6, delay: 0.3, color: '#FFD3B6', targetY: 4.5 },
-  ];
-  return (
-    <group>
-      {motes.map((m, i) => (
-        <FireworkMote
-          key={i}
-          x={m.x}
-          z={-2.0}
-          delay={m.delay}
-          color={m.color}
-          targetY={m.targetY}
-        />
-      ))}
+      <instancedMesh
+        ref={sparksMeshRef}
+        args={[undefined, undefined, MAX_FIREWORK_SPARK_INSTANCES]}
+        frustumCulled={false}
+      >
+        <octahedronGeometry args={[0.045, 0]} />
+        <meshBasicMaterial transparent opacity={0.95} depthWrite={false} toneMapped={false} />
+      </instancedMesh>
     </group>
   );
 }
