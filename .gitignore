@@ -4,5 +4,24 @@ dist/
 coverage/
 .DS_Store
 *.log
+
+# Local environment, TestFlight & signing secrets (never commit)
 .env*
 !.env.example
+!.env.testflight.example
+*.p8
+*.p12
+*.mobileprovision
+*.jks
+*.keystore
+android/keystore.properties
+android/local.properties
+
+# Native build artifacts
+ios/build/
+ios/App/DerivedData/
+android/.gradle/
+android/build/
+android/app/build/
+android/captures/
+android/.idea/

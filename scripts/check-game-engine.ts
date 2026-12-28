@@ -1,0 +1,206 @@
+import assert from 'node:assert/strict';
+import {
+  ALL_BONUSES,
+  applyBonusEffect,
+  awardBonusToPlayer,
+  createLocalGameState,
+  getTargetWinTier,
+  pickTurnQuestion,
+  QUESTION_DECKS,
+  QUESTION_SETS,
+  resolveTurnAnswer,
+  restartLocalGame,
+  rollNextBonus,
+  type BonusType,
+} from '../src/game/localGameEngine.ts';
+
+let passed = 0;
+function test(name: string, fn: () => void) {
+  fn();
+  passed++;
+  console.log(`PASS: ${name}`);
+}
+
+test('All 5 GCSE science decks are non-empty and every question has a valid answer index', () => {
+  assert.equal(QUESTION_DECKS.length, 5);
+  for (const deck of QUESTION_DECKS) {
+    assert.ok(deck.questions.length >= 20, `Deck ${deck.key} should have at least 20 questions`);
+    assert.equal(QUESTION_SETS[deck.key].length, deck.questions.length);
+    for (const q of deck.questions) {
+      assert.ok(q.q.trim().length > 5, 'Question prompt must be non-empty');
+      assert.ok(q.options.length >= 2, 'Question must have >= 2 options');
+      assert.ok(q.a >= 0 && q.a < q.options.length, `Answer index out of range for: ${q.q}`);
+    }
+  }
+});
+
+test('pickTurnQuestion is deterministic per (gameId, turnCount) and handles empty arrays', () => {
+  assert.equal(pickTurnQuestion([], 'room-1', 0), null);
+  const q1 = pickTurnQuestion(QUESTION_SETS.biology, 'match-42', 3);
+  const q2 = pickTurnQuestion(QUESTION_SETS.biology, 'match-42', 3);
+  assert.deepEqual(q1, q2);
+});
+
+test('Solo vs Bot creation sanitizes names and starts on Player 1 turn at [0, 0]', () => {
+  const g = createLocalGameState({
+    mode: 'solo',
+    player1Name: '   ',
+    deckKey: 'physics',
+    seedId: 'solo-test',
+    rng: () => 0.1,
+  });
+  assert.equal(g.playerNames[g.players[0]], 'Player 1');
+  assert.ok(g.players[1].startsWith('bot_'));
+  assert.equal(g.turn, g.players[0]);
+  assert.deepEqual(g.board, [0, 0]);
+  assert.equal(g.status, 'playing');
+});
+
+test('Pass & Play creation uses two local players and respects custom names', () => {
+  const g = createLocalGameState({
+    mode: 'pass_and_play',
+    player1Name: 'Ada',
+    player2Name: 'Newton',
+    deckKey: 'chemistry_c1_c2',
+    seedId: 'pnp-test',
+  });
+  assert.equal(g.players[0], 'local_p1');
+  assert.equal(g.players[1], 'local_p2');
+  assert.equal(g.playerNames.local_p1, 'Ada');
+  assert.equal(g.playerNames.local_p2, 'Newton');
+});
+
+test('Correct answers climb tiers and reach victory at target tier 3', () => {
+  let g = createLocalGameState({
+    mode: 'pass_and_play',
+    player1Name: 'P1',
+    player2Name: 'P2',
+    deckKey: 'biology',
+    seedId: 'climb-test',
+  });
+  // P1 right -> 1, P2 wrong -> 0, P1 right -> 2, P2 wrong -> 0, P1 right -> 3 (win!)
+  g = resolveTurnAnswer(g, 0, true);
+  assert.deepEqual(g.board, [1, 0]);
+  assert.equal(g.turn, g.players[1]);
+  // Out-of-turn call is ignored
+  const ignored = resolveTurnAnswer(g, 0, true);
+  assert.deepEqual(ignored.board, [1, 0]);
+
+  g = resolveTurnAnswer(g, 1, false);
+  g = resolveTurnAnswer(g, 0, true);
+  g = resolveTurnAnswer(g, 1, false);
+  g = resolveTurnAnswer(g, 0, true);
+  assert.deepEqual(g.board, [3, 0]);
+  assert.equal(g.status, 'finished');
+  assert.equal(g.winner, g.players[0]);
+
+  // Further moves after finished are ignored
+  const afterWin = resolveTurnAnswer(g, 1, true);
+  assert.equal(afterWin.status, 'finished');
+  assert.deepEqual(afterWin.board, [3, 0]);
+});
+
+test('Bonus effects: Slide drops rival to -1, Freeze nullifies next climb, +2 Levels extends win target to 5', () => {
+  let g = createLocalGameState({
+    mode: 'pass_and_play',
+    player1Name: 'P1',
+    player2Name: 'P2',
+    deckKey: 'chemistry_c1',
+    seedId: 'bonus-test',
+  });
+  // Give P1 all three bonuses directly via state copy
+  g = {
+    ...g,
+    board: [2, 2],
+    bonuses: {
+      [g.players[0]]: ['slope_opponent', 'stay_fixed', 'add_steps'],
+      [g.players[1]]: [],
+    },
+  };
+
+  // Apply Slide (index 0) -> P2 drops to -1 & slopes[p2] = true
+  g = applyBonusEffect(g, g.players[0], 0);
+  assert.equal(g.board[1], -1);
+  assert.equal(g.slopes[g.players[1]], true);
+  assert.equal(g.bonuses[g.players[0]].length, 2);
+
+  // Apply Freeze (now index 0) -> activeEffects[p2] = 'fixed'
+  g = applyBonusEffect(g, g.players[0], 0);
+  assert.equal(g.activeEffects[g.players[1]], 'fixed');
+
+  // Apply +2 Levels (now index 0) -> extraSteps[p2] = 2 (win target becomes 5)
+  g = applyBonusEffect(g, g.players[0], 0);
+  assert.equal(g.extraSteps[g.players[1]], 2);
+  assert.equal(getTargetWinTier(g.extraSteps[g.players[1]]), 5);
+
+  // Invalid bonus index is a no-op
+  const noop = applyBonusEffect(g, g.players[0], 99);
+  assert.deepEqual(noop.board, g.board);
+
+  // P1 answers wrong -> turn passes to P2
+  g = resolveTurnAnswer(g, 0, false);
+  // P2 answers right while frozen -> does NOT advance from -1, freeze & slope clear
+  g = resolveTurnAnswer(g, 1, true);
+  assert.equal(g.board[1], -1);
+  assert.equal(g.activeEffects[g.players[1]], undefined);
+  assert.equal(g.slopes[g.players[1]], undefined);
+});
+
+test('rollNextBonus & awardBonusToPlayer never repeat the same bonus consecutively', () => {
+  let last: BonusType | undefined = undefined;
+  let seq = 0;
+  const deterministicRng = () => {
+    seq = (seq + 1) % 7;
+    return seq / 7;
+  };
+  for (let i = 0; i < 60; i++) {
+    const next = rollNextBonus(last, deterministicRng);
+    assert.ok(ALL_BONUSES.includes(next));
+    if (last !== undefined) {
+      assert.notEqual(next, last, 'Bonus should never repeat consecutively');
+    }
+    last = next;
+  }
+
+  let g = createLocalGameState({
+    mode: 'solo',
+    player1Name: 'Tester',
+    deckKey: 'biology',
+    seedId: 'award-test',
+  });
+  g = awardBonusToPlayer(g, g.players[0], () => 0);
+  g = awardBonusToPlayer(g, g.players[0], () => 0);
+  const earned = g.bonuses[g.players[0]];
+  assert.equal(earned.length, 2);
+  assert.notEqual(earned[0], earned[1]);
+});
+
+test('restartLocalGame clears board, effects, slopes, extra steps, and winner', () => {
+  let g = createLocalGameState({
+    mode: 'solo',
+    player1Name: 'Hero',
+    deckKey: 'chemistry_c2',
+    seedId: 'restart-test',
+  });
+  g = {
+    ...g,
+    status: 'finished',
+    winner: g.players[0],
+    board: [3, 1],
+    turnCount: 8,
+    extraSteps: { [g.players[1]]: 2 },
+    activeEffects: { [g.players[1]]: 'fixed' },
+    slopes: { [g.players[1]]: true },
+  };
+  const restarted = restartLocalGame(g);
+  assert.equal(restarted.status, 'playing');
+  assert.equal(restarted.winner, '');
+  assert.deepEqual(restarted.board, [0, 0]);
+  assert.equal(restarted.turn, restarted.players[0]);
+  assert.equal(restarted.turnCount, 0);
+  assert.deepEqual(restarted.extraSteps, {});
+  assert.deepEqual(restarted.activeEffects, {});
+  assert.deepEqual(restarted.slopes, {});
+});
+
+console.log(`\nGame engine unit tests: ${passed} passed, 0 failed.`);

@@ -1,405 +1,1136 @@
-import React, { useEffect, useState } from 'react';
-import { GoogleAuthProvider, signInWithPopup, onAuthStateChanged, User } from 'firebase/auth';
-import { collection, setDoc, doc, updateDoc, onSnapshot, serverTimestamp, getDocs, query, where, getDoc, deleteDoc } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
-import { GameScene } from './GameScene';
-import { Loader2, Plus, LogIn, Bot, User as UserIcon, Minimize2, Maximize2, Trash2 } from 'lucide-react';
-
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
-  BIOLOGY_QUESTIONS,
-  PHYSICS_QUESTIONS,
-  CHEMISTRY_C1_QUESTIONS,
-  CHEMISTRY_C2_QUESTIONS,
-  CHEMISTRY_C1_C2_QUESTIONS
-} from './questions';
+  collection,
+  doc,
+  getDoc,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import {
+  Bot,
+  Users,
+  Wifi,
+  Plus,
+  LogOut,
+  Minimize2,
+  Maximize2,
+  Share2,
+  ShieldCheck,
+  Volume2,
+  VolumeX,
+  Loader2,
+  ArrowLeft,
+  Sparkles,
+  BookOpen,
+  User as UserIcon,
+} from 'lucide-react';
+import { GameScene, type ScenePhase } from './GameScene';
+import { AboutPrivacyModal } from './components/AboutPrivacyModal';
+import {
+  APP_VERSION,
+  hideNativeSplashScreen,
+  initNativeMobileExperience,
+  shareRoomCode,
+  triggerHapticImpact,
+} from './native/mobileBridge';
+import { soundEngine } from './lib/soundEngine';
+import {
+  formatFirebaseAuthError,
+  formatFirestoreError,
+  getOnlineDb,
+  isOnlineMultiplayerAvailable,
+  OperationType,
+  signInOnlineEmail,
+  signInOnlineGuest,
+  signOutOnline,
+  signUpOnlineEmail,
+  subscribeOnlineAuth,
+} from './lib/firebase';
+import {
+  applyBonusEffect,
+  awardBonusToPlayer,
+  createLocalGameState,
+  QUESTION_DECKS,
+  QUESTION_SETS,
+  resolveTurnAnswer,
+  restartLocalGame,
+  rollNextBonus,
+  type BonusType,
+  type LocalGameState,
+  type QuestionSetKey,
+} from './game/localGameEngine';
 
-const QUESTION_SETS = {
-  biology: BIOLOGY_QUESTIONS,
-  physics: PHYSICS_QUESTIONS,
-  chemistry_c1_c2: CHEMISTRY_C1_C2_QUESTIONS,
-  chemistry_c1: CHEMISTRY_C1_QUESTIONS,
-  chemistry_c2: CHEMISTRY_C2_QUESTIONS
-} as const;
+const LOCAL_PLAYER1_KEY = 'tiered_tactics_p1_name_v1';
+const LOCAL_PLAYER2_KEY = 'tiered_tactics_p2_name_v1';
+const LOCAL_DECK_KEY = 'tiered_tactics_deck_v1';
 
-type QuestionSetKey = keyof typeof QUESTION_SETS;
+function readStoredString(key: string, fallback: string): string {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return fallback;
+    return window.localStorage.getItem(key) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStoredString(key: string, value: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(key, value);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function clearLocalProfileStorage(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(LOCAL_PLAYER1_KEY);
+    window.localStorage.removeItem(LOCAL_PLAYER2_KEY);
+    window.localStorage.removeItem(LOCAL_DECK_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 export default function App() {
-  const [questionSet, setQuestionSet] = useState<QuestionSetKey>('biology');
-  const [user, setUser] = useState<User | null>(null);
-  const [userName, setUserName] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [currentGameId, setCurrentGameId] = useState<string | null>(null);
+  const [deckKey, setDeckKey] = useState<QuestionSetKey>(() => {
+    const saved = readStoredString(LOCAL_DECK_KEY, 'biology');
+    return saved in QUESTION_SETS ? (saved as QuestionSetKey) : 'biology';
+  });
+  const [player1Name, setPlayer1Name] = useState<string>(() =>
+    readStoredString(LOCAL_PLAYER1_KEY, 'Player 1'),
+  );
+  const [player2Name, setPlayer2Name] = useState<string>(() =>
+    readStoredString(LOCAL_PLAYER2_KEY, 'Player 2'),
+  );
+  const [isMuted, setIsMuted] = useState<boolean>(() => soundEngine.isMuted());
+  const [showAboutModal, setShowAboutModal] = useState(false);
+
+  // Active match state (either offline local OR online room ID)
+  const [localGame, setLocalGame] = useState<LocalGameState | null>(null);
+  const [onlineGameId, setOnlineGameId] = useState<string | null>(null);
+  const [showOnlinePanel, setShowOnlinePanel] = useState(false);
+  const [scenePhase, setScenePhase] = useState<ScenePhase>('idle');
+
+  // Optional Firebase Online Multiplayer auth state (never blocks offline play)
+  const [onlineUser, setOnlineUser] = useState<User | null>(null);
+  const [onlineBusy, setOnlineBusy] = useState(false);
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [shareToast, setShareToast] = useState<string | null>(null);
+
+  const showAboutRef = useRef(showAboutModal);
+  const activeMatchRef = useRef(Boolean(localGame || onlineGameId));
+  showAboutRef.current = showAboutModal;
+  activeMatchRef.current = Boolean(localGame || onlineGameId);
+
+  // Persist player preferences locally
+  useEffect(() => {
+    writeStoredString(LOCAL_PLAYER1_KEY, player1Name);
+  }, [player1Name]);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-      if (!currentUser) {
-        setLoading(false);
-        setUserName(null);
-      }
+    writeStoredString(LOCAL_PLAYER2_KEY, player2Name);
+  }, [player2Name]);
+
+  useEffect(() => {
+    writeStoredString(LOCAL_DECK_KEY, deckKey);
+  }, [deckKey]);
+
+  // Native mobile lifecycle + Web Audio unlock + Splash Screen fade-out
+  useEffect(() => {
+    void hideNativeSplashScreen();
+
+    const unlockOnce = () => {
+      soundEngine.unlock();
+    };
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+    window.addEventListener('keydown', unlockOnce, { passive: true });
+
+    const onVisibilityChange = () => {
+      soundEngine.setAppActive(!document.hidden);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const disposeNative = initNativeMobileExperience({
+      onAppActiveChange: (isActive) => {
+        soundEngine.setAppActive(isActive);
+      },
+      onHardwareBackButton: () => {
+        if (showAboutRef.current) {
+          setShowAboutModal(false);
+          return true;
+        }
+        if (activeMatchRef.current) {
+          setLocalGame(null);
+          setOnlineGameId(null);
+          window.location.hash = '';
+          return true;
+        }
+        return false;
+      },
     });
-    return unsubscribe;
+
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      disposeNative();
+    };
+  }, []);
+
+  // Only subscribe to Firebase Auth when user opens Online Rooms or has a room hash
+  useEffect(() => {
+    const hash = window.location.hash.slice(1).trim();
+    if (hash) {
+      setShowOnlinePanel(true);
+    }
   }, []);
 
   useEffect(() => {
-    if (user) {
-      const timeout = setTimeout(() => {
-        setLoading(false);
-      }, 2000);
+    if (!showOnlinePanel && !onlineGameId) return;
+    if (!isOnlineMultiplayerAvailable()) return;
+    const unsub = subscribeOnlineAuth((u) => {
+      setOnlineUser(u);
+    });
+    return unsub;
+  }, [showOnlinePanel, onlineGameId]);
 
-      const unsub = onSnapshot(doc(db, 'users', user.uid), (docSnap) => {
-        if (docSnap.exists()) {
-          setUserName(docSnap.data().name);
-        } else {
-          setUserName(''); // Needs to setup profile
-        }
-        setLoading(false);
-        clearTimeout(timeout);
-      }, (error) => {
-        console.error("Error reading profile", error);
-        setLoading(false);
-        clearTimeout(timeout);
+  // Deterministic state snapshot for automated verification
+  useEffect(() => {
+    (window as unknown as { render_game_to_text?: () => string }).render_game_to_text = () =>
+      JSON.stringify({
+        screen: localGame ? 'local_game' : onlineGameId ? 'online_game' : 'home',
+        mode: localGame?.mode ?? (onlineGameId ? 'online' : null),
+        deckKey,
+        status: localGame?.status ?? null,
+        board: localGame?.board ?? null,
+        turn: localGame?.turn ?? null,
+        turnCount: localGame?.turnCount ?? 0,
+        phase: scenePhase,
+        muted: isMuted,
+        aboutOpen: showAboutModal,
+        onlinePanelOpen: showOnlinePanel,
       });
-      return () => {
-        unsub();
-        clearTimeout(timeout);
-      };
-    }
-  }, [user]);
+  }, [localGame, onlineGameId, deckKey, scenePhase, isMuted, showAboutModal, showOnlinePanel]);
 
-  const handleLogin = async () => {
-    try {
-      const provider = new GoogleAuthProvider();
-      await signInWithPopup(auth, provider);
-    } catch (error) {
-      console.error("Error signing in", error);
-    }
+  const handleToggleMute = useCallback(() => {
+    const next = soundEngine.toggleMute();
+    setIsMuted(next);
+    triggerHapticImpact('light');
+  }, []);
+
+  const handleResetLocalData = useCallback(() => {
+    clearLocalProfileStorage();
+    setPlayer1Name('Player 1');
+    setPlayer2Name('Player 2');
+    setDeckKey('biology');
+    soundEngine.setMuted(false);
+    setIsMuted(false);
+  }, []);
+
+  const startLocalMatch = (mode: 'solo' | 'pass_and_play') => {
+    soundEngine.unlock();
+    triggerHapticImpact('medium');
+    const game = createLocalGameState({
+      mode,
+      player1Name,
+      player2Name: mode === 'pass_and_play' ? player2Name : undefined,
+      deckKey,
+    });
+    setOnlineGameId(null);
+    setLocalGame(game);
   };
 
-  // Check URL hash for game ID (for sharing links)
-  useEffect(() => {
-    const hash = window.location.hash.slice(1);
-    if (hash) {
-      setCurrentGameId(hash);
-    }
-  }, []);
+  const ensureOnlineProfile = async (user: User) => {
+    const db = getOnlineDb();
+    if (!db) return;
+    const cleanName = player1Name.trim().slice(0, 50) || 'Player 1';
+    await setDoc(
+      doc(db, 'users', user.uid),
+      { name: cleanName, updatedAt: serverTimestamp() },
+      { merge: true },
+    ).catch(() => {});
+  };
 
-  const handleCreateGame = async () => {
-    if (!user || !userName) return;
-    setLoading(true);
+  const handleOnlineCreateGame = async () => {
+    if (!onlineUser) return;
+    const db = getOnlineDb();
+    if (!db) return;
+    setOnlineBusy(true);
+    setOnlineError(null);
     try {
+      await ensureOnlineProfile(onlineUser);
+      const cleanName = player1Name.trim().slice(0, 30) || 'Player 1';
       const gameRef = doc(collection(db, 'games'));
-      const newGame = {
+      await setDoc(gameRef, {
         id: gameRef.id,
         status: 'waiting',
-        players: [user.uid],
-        playerNames: {
-          [user.uid]: userName
-        },
-        turn: user.uid,
-        board: [0, 0], // Player 1 level, Player 2 level
+        players: [onlineUser.uid],
+        playerNames: { [onlineUser.uid]: cleanName },
+        turn: onlineUser.uid,
+        board: [0, 0],
         winner: '',
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      };
-      
-      await setDoc(gameRef, newGame);
-      setCurrentGameId(gameRef.id);
+        updatedAt: serverTimestamp(),
+      });
+      setOnlineGameId(gameRef.id);
       window.location.hash = gameRef.id;
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, 'games');
+      setOnlineError(formatFirestoreError(error, OperationType.CREATE, 'games'));
     } finally {
-      setLoading(false);
+      setOnlineBusy(false);
     }
   };
 
-  const joinGame = async (gameId: string) => {
-    if (!user || !userName) return;
+  const handleOnlineJoinGame = async (rawGameId: string) => {
+    const gameId = rawGameId.trim();
+    if (!onlineUser || !gameId) return;
+    const db = getOnlineDb();
+    if (!db) return;
+    setOnlineBusy(true);
+    setOnlineError(null);
     try {
+      await ensureOnlineProfile(onlineUser);
+      const cleanName = player1Name.trim().slice(0, 30) || 'Player 2';
       const gRef = doc(db, 'games', gameId);
       const gSnap = await getDoc(gRef);
-      if (gSnap.exists()) {
-        const data = gSnap.data();
-        if (data.status === 'waiting' && data.players[0] !== user.uid) {
-          await updateDoc(gRef, {
-            status: 'playing',
-            players: [data.players[0], user.uid],
-            playerNames: {
-              ...(data.playerNames || {}),
-              [user.uid]: userName
-            },
-            updatedAt: serverTimestamp()
-          });
-        }
-        setCurrentGameId(gameId);
-        window.location.hash = gameId;
+      if (!gSnap.exists()) {
+        setOnlineError('Room not found. Double-check the Room ID.');
+        return;
       }
+      const data = gSnap.data();
+      if (data.status === 'waiting' && data.players?.[0] !== onlineUser.uid) {
+        await updateDoc(gRef, {
+          status: 'playing',
+          players: [data.players[0], onlineUser.uid],
+          playerNames: {
+            ...(data.playerNames || {}),
+            [onlineUser.uid]: cleanName,
+          },
+          updatedAt: serverTimestamp(),
+        });
+      }
+      setOnlineGameId(gameId);
+      window.location.hash = gameId;
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `games/${gameId}`);
+      setOnlineError(formatFirestoreError(error, OperationType.UPDATE, `games/${gameId}`));
+    } finally {
+      setOnlineBusy(false);
     }
   };
 
-  if (loading) {
-    return (
-      <div className="flex h-screen w-full items-center justify-center bg-[#FFF9F2] text-[#2C3E50] relative overflow-hidden">
-        <div className="absolute inset-0 opacity-20 pointer-events-none" style={{ backgroundImage: "radial-gradient(#FF6B6B 0.5px, transparent 0.5px)", backgroundSize: "24px 24px" }}></div>
-        <Loader2 className="animate-spin text-[#FF6B6B] h-12 w-12 relative z-10" />
-      </div>
-    );
-  }
+  const handleShareCode = async (roomId: string) => {
+    const res = await shareRoomCode(roomId, player1Name);
+    if (res.ok) {
+      setShareToast(res.method === 'clipboard' ? 'Room code copied!' : 'Invite shared!');
+      window.setTimeout(() => setShareToast(null), 2200);
+    } else if (!res.canceled && res.error) {
+      setShareToast(res.error);
+      window.setTimeout(() => setShareToast(null), 2600);
+    }
+  };
 
-  if (!user) {
+  // === ACTIVE OFFLINE MATCH VIEW (FULL-BLEED 3D GAMEPLAY) ===
+  if (localGame) {
+    const activeTurnIndex: 0 | 1 = localGame.turn === localGame.players[0] ? 0 : 1;
+    const isPassAndPlay = localGame.mode === 'pass_and_play';
+    const isBotTurn = localGame.mode === 'solo' && activeTurnIndex === 1;
+    const isMyTurn = isPassAndPlay ? true : activeTurnIndex === 0;
+    const activeUid = localGame.players[activeTurnIndex];
+    const displayedBonuses = isPassAndPlay
+      ? localGame.bonuses[activeUid] || []
+      : localGame.bonuses[localGame.players[0]] || [];
+    const winnerName = localGame.winner ? localGame.playerNames[localGame.winner] : undefined;
+
     return (
-      <div className="flex h-screen w-full items-center justify-center bg-[#FFF9F2] text-[#2C3E50] relative overflow-hidden">
-        <div className="absolute inset-0 opacity-20 pointer-events-none" style={{ backgroundImage: "radial-gradient(#FF6B6B 0.5px, transparent 0.5px)", backgroundSize: "24px 24px" }}></div>
-        <div className="text-center relative z-10 flex flex-col items-center">
-          <div className="w-16 h-16 bg-[#4ECDC4] rounded-2xl flex items-center justify-center shadow-[4px_4px_0px_#2C3E50] mb-6">
-            <span className="text-white font-bold text-3xl">B</span>
-          </div>
-          <h1 className="text-4xl font-black mb-4 tracking-tight">TIERED TACTICS</h1>
-          <p className="text-slate-600 font-bold mb-8">Sign in with your Google account to play.</p>
-          <button 
-            onClick={handleLogin}
-            className="bg-[#FF6B6B] hover:bg-[#D64545] text-white font-black py-4 px-8 rounded-full transition-all shadow-[0_4px_0_#2C3E50] active:shadow-none active:translate-y-1 text-sm uppercase tracking-widest inline-flex items-center gap-2"
+      <div className="game-viewport relative bg-[#1A252F] overflow-hidden">
+        <GameScene
+          board={localGame.board}
+          myPlayerIndex={isPassAndPlay ? activeTurnIndex : 0}
+          myPlayerUid={localGame.players[0]}
+          isMyTurn={isMyTurn}
+          isBotTurn={isBotTurn}
+          isPassAndPlay={isPassAndPlay}
+          activeTurnPlayerIndex={activeTurnIndex}
+          activeTurnPlayerName={localGame.playerNames[activeUid]}
+          playerNames={[
+            localGame.playerNames[localGame.players[0]],
+            localGame.playerNames[localGame.players[1]],
+          ]}
+          onTurnEnd={(correct, isBot) => {
+            setLocalGame((prev) => {
+              if (!prev) return null;
+              const turnIdx: 0 | 1 = isBot ? 1 : prev.turn === prev.players[0] ? 0 : 1;
+              return resolveTurnAnswer(prev, turnIdx, correct);
+            });
+          }}
+          onBonusEarned={() => {
+            setLocalGame((prev) => (prev ? awardBonusToPlayer(prev, prev.players[0]) : null));
+          }}
+          status={localGame.status}
+          turnCount={localGame.turnCount}
+          gameId={localGame.id}
+          winner={localGame.winner}
+          winnerName={winnerName}
+          slopes={[
+            Boolean(localGame.slopes[localGame.players[0]]),
+            Boolean(localGame.slopes[localGame.players[1]]),
+          ]}
+          isFrozen={[
+            localGame.activeEffects[localGame.players[0]] === 'fixed',
+            localGame.activeEffects[localGame.players[1]] === 'fixed',
+          ]}
+          extraSteps={[
+            localGame.extraSteps[localGame.players[0]] || 0,
+            localGame.extraSteps[localGame.players[1]] || 0,
+          ]}
+          bonuses={displayedBonuses}
+          onApplyBonus={(_, index) => {
+            setLocalGame((prev) => {
+              if (!prev) return null;
+              const actor = prev.mode === 'pass_and_play' ? prev.turn : prev.players[0];
+              return applyBonusEffect(prev, actor, index);
+            });
+          }}
+          questions={QUESTION_SETS[localGame.deckKey]}
+          canRestart
+          onRestart={() => setLocalGame((prev) => (prev ? restartLocalGame(prev) : null))}
+          onLeave={() => {
+            setLocalGame(null);
+            setScenePhase('idle');
+          }}
+          onPhaseChange={setScenePhase}
+        />
+
+        {/* Floating Top-Right Controls (Safe-Area Aware) */}
+        <div
+          className="absolute z-20 flex items-center gap-1.5 sm:gap-2"
+          style={{
+            top: 'max(0.75rem, calc(var(--sat) + 0.5rem))',
+            right: 'max(0.75rem, calc(var(--sar) + 0.5rem))',
+          }}
+        >
+          <button
+            id="btn-hud-mute"
+            type="button"
+            aria-label={isMuted ? 'Unmute sound' : 'Mute sound'}
+            onClick={handleToggleMute}
+            className="p-2.5 rounded-full bg-[#2C3E50]/85 text-white hover:bg-[#4ECDC4] border border-white/20 transition-colors shadow-lg backdrop-blur"
           >
-            <LogIn className="w-5 h-5" />
-            Sign in with Google
+            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+          <button
+            id="btn-hud-about"
+            type="button"
+            aria-label="About and Privacy"
+            onClick={() => setShowAboutModal(true)}
+            className="p-2.5 rounded-full bg-[#2C3E50]/85 text-white hover:bg-[#4ECDC4] border border-white/20 transition-colors shadow-lg backdrop-blur"
+          >
+            <ShieldCheck className="w-4 h-4" />
+          </button>
+          <button
+            id="btn-hud-leave"
+            type="button"
+            aria-label="Back to main menu"
+            onClick={() => {
+              triggerHapticImpact('light');
+              setLocalGame(null);
+              setScenePhase('idle');
+            }}
+            className="p-2.5 rounded-full bg-[#FF6B6B]/90 text-white hover:bg-[#E05252] border border-white/20 transition-colors shadow-lg backdrop-blur"
+          >
+            <ArrowLeft className="w-4 h-4" />
           </button>
         </div>
+
+        {showAboutModal && (
+          <AboutPrivacyModal
+            onClose={() => setShowAboutModal(false)}
+            isMuted={isMuted}
+            onToggleMute={handleToggleMute}
+            onResetLocalData={handleResetLocalData}
+            onlineUser={
+              onlineUser
+                ? {
+                    uid: onlineUser.uid,
+                    email: onlineUser.email,
+                    isAnonymous: onlineUser.isAnonymous,
+                  }
+                : null
+            }
+            onOnlineAccountDeleted={() => setOnlineUser(null)}
+          />
+        )}
       </div>
     );
   }
 
-  if (userName === '') {
-    return <ProfileSetup user={user} onComplete={() => {}} />;
+  // === ACTIVE ONLINE ROOM VIEW ===
+  if (onlineGameId && onlineUser) {
+    return (
+      <div className="app-scroll-shell bg-[#FFF9F2] flex flex-col relative">
+        <div
+          className="fixed inset-0 opacity-20 pointer-events-none"
+          style={{
+            backgroundImage: 'radial-gradient(#FF6B6B 0.5px, transparent 0.5px)',
+            backgroundSize: '24px 24px',
+          }}
+        />
+        <OnlineGameRoom
+          gameId={onlineGameId}
+          user={onlineUser}
+          questions={QUESTION_SETS[deckKey]}
+          isMuted={isMuted}
+          onToggleMute={handleToggleMute}
+          onOpenAbout={() => setShowAboutModal(true)}
+          onShareCode={handleShareCode}
+          shareToast={shareToast}
+          onLeave={() => {
+            setOnlineGameId(null);
+            window.location.hash = '';
+            setScenePhase('idle');
+          }}
+          onPhaseChange={setScenePhase}
+        />
+
+        {showAboutModal && (
+          <AboutPrivacyModal
+            onClose={() => setShowAboutModal(false)}
+            isMuted={isMuted}
+            onToggleMute={handleToggleMute}
+            onResetLocalData={handleResetLocalData}
+            onlineUser={{
+              uid: onlineUser.uid,
+              email: onlineUser.email,
+              isAnonymous: onlineUser.isAnonymous,
+            }}
+            onOnlineAccountDeleted={() => {
+              setOnlineUser(null);
+              setOnlineGameId(null);
+              window.location.hash = '';
+            }}
+          />
+        )}
+      </div>
+    );
   }
 
+  // === HOME / SETUP SCREEN (OFFLINE-FIRST, MOBILE RESPONSIVE) ===
   return (
-    <div className="min-h-screen bg-[#FFF9F2] flex flex-col font-sans relative overflow-hidden">
-      <div className="absolute inset-0 opacity-20 pointer-events-none" style={{ backgroundImage: "radial-gradient(#FF6B6B 0.5px, transparent 0.5px)", backgroundSize: "24px 24px" }}></div>
-      <header className="min-h-20 h-auto sm:h-20 bg-white border-b-4 border-[#FF6B6B] px-4 sm:px-8 py-3 sm:py-4 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 z-10 relative">
-        <div className="flex items-center gap-3 sm:gap-4">
-          <div className="w-10 h-10 sm:w-12 sm:h-12 bg-[#4ECDC4] rounded-xl flex items-center justify-center shadow-[3px_3px_0px_#2C3E50] sm:shadow-[4px_4px_0px_#2C3E50]">
-            <span className="text-white font-bold text-xl sm:text-2xl">T</span>
+    <div id="home-screen" className="app-scroll-shell bg-[#FFF9F2] flex flex-col relative">
+      <div
+        className="fixed inset-0 opacity-20 pointer-events-none"
+        style={{
+          backgroundImage: 'radial-gradient(#FF6B6B 0.6px, transparent 0.6px)',
+          backgroundSize: '24px 24px',
+        }}
+      />
+
+      {/* Safe-Area Header */}
+      <header className="safe-area-header bg-white border-b-4 border-[#FF6B6B] flex items-center justify-between gap-2 z-10 relative shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 sm:w-11 sm:h-11 bg-[#4ECDC4] rounded-xl border-2 border-[#2C3E50] flex items-center justify-center shadow-[3px_3px_0px_#2C3E50] shrink-0">
+            <span className="font-display text-white font-bold text-lg sm:text-2xl">T</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-black text-[#2C3E50] tracking-tight">TIERED TACTICS <span className="text-[#FF6B6B] text-xs sm:text-sm uppercase tracking-widest ml-2 hidden sm:inline">v.1.0</span></h1>
+          <div className="min-w-0">
+            <h1 className="font-display text-lg sm:text-2xl font-bold text-[#2C3E50] tracking-tight truncate leading-none">
+              TIERED TACTICS
+            </h1>
+            <p className="text-[10px] sm:text-xs font-extrabold text-[#FF6B6B] uppercase tracking-widest mt-0.5 truncate">
+              3D Science Trivia · v{APP_VERSION}
+            </p>
+          </div>
         </div>
-        <div className="flex items-center gap-2 sm:gap-4 w-full sm:w-auto justify-end">
-          {user && ['danieltagg@googlemail.com', 'danielptagg@gmail.com', 'danieltagg@googlemai.com', 'danielptagg@googlemail.com'].includes(user.email || '') && (
-            <select 
-              value={questionSet} 
-              onChange={(e) => setQuestionSet(e.target.value as QuestionSetKey)}
-              className="border-2 border-[#2C3E50] rounded-lg px-2 py-1 text-xs sm:text-sm font-bold bg-[#FFE66D] text-[#2C3E50]"
-            >
-              <option value="biology">Biology (Orig)</option>
-              <option value="physics">Physics (P2)</option>
-              <option value="chemistry_c1_c2">Chemistry (C1 & C2 Foundation)</option>
-              <option value="chemistry_c1">Chemistry (C1 Particles)</option>
-              <option value="chemistry_c2">Chemistry (C2 Mixtures & Bonding)</option>
-            </select>
-          )}
-          <div className="text-xs sm:text-sm font-bold text-[#2C3E50] bg-[#FFE66D] border-2 border-[#2C3E50] px-3 sm:px-4 py-1.5 sm:py-2 rounded-full shadow-[2px_2px_0px_#2C3E50] flex items-center gap-1.5 sm:gap-2">
-            <UserIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            {userName}
-          </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            id="btn-header-mute"
+            type="button"
+            aria-label={isMuted ? 'Unmute sound' : 'Mute sound'}
+            onClick={handleToggleMute}
+            className="p-2 sm:p-2.5 rounded-xl bg-[#FFF9F2] hover:bg-[#FFE66D]/40 border-2 border-[#2C3E50] shadow-[2px_2px_0px_#2C3E50] active:shadow-none active:translate-y-0.5 text-[#2C3E50]"
+          >
+            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+          <button
+            id="btn-header-about-privacy"
+            type="button"
+            onClick={() => setShowAboutModal(true)}
+            className="px-2.5 sm:px-3.5 py-2 rounded-xl bg-[#FFE66D] hover:bg-[#FFD166] border-2 border-[#2C3E50] shadow-[2px_2px_0px_#2C3E50] active:shadow-none active:translate-y-0.5 text-[#2C3E50] font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5"
+          >
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span className="hidden xs:inline sm:inline">Privacy</span>
+          </button>
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 flex flex-col relative z-10">
-        {currentGameId ? (
-          <GameRoom gameId={currentGameId} user={user} userName={userName} onLeave={() => { setCurrentGameId(null); window.location.hash = ''; }} questions={QUESTION_SETS[questionSet]} />
-        ) : (
-          <Lobby onCreate={handleCreateGame} onJoin={joinGame} user={user} />
+      {/* Main Content */}
+      <main
+        className="flex-1 w-full max-w-5xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 flex flex-col gap-5 relative z-10"
+        style={{
+          paddingBottom: 'max(1.5rem, calc(var(--sab) + 1rem))',
+          paddingLeft: 'max(0.875rem, calc(var(--sal) + 0.75rem))',
+          paddingRight: 'max(0.875rem, calc(var(--sar) + 0.75rem))',
+        }}
+      >
+        {/* Hero Play Mode Cards */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-3.5 sm:gap-4">
+          {/* Solo vs Bot */}
+          <div className="bg-white rounded-3xl border-4 border-[#FF6B6B] p-4 sm:p-5 shadow-[6px_6px_0px_#2C3E50] flex flex-col justify-between gap-4">
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <div className="w-11 h-11 rounded-2xl bg-[#FF6B6B] border-2 border-[#2C3E50] shadow-[3px_3px_0px_#2C3E50] flex items-center justify-center text-white">
+                  <Bot className="w-6 h-6" />
+                </div>
+                <span className="text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                  Offline Ready
+                </span>
+              </div>
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-[#2C3E50]">
+                Solo vs Bot
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 font-medium mt-1">
+                Race an AI rival up the 3D stepped board. Earn bonus power-ups on bot turns!
+              </p>
+            </div>
+            <button
+              id="btn-play-solo"
+              type="button"
+              onClick={() => startLocalMatch('solo')}
+              className="w-full bg-[#FF6B6B] hover:bg-[#E05252] text-white border-2 border-[#2C3E50] font-black py-3 px-4 rounded-2xl transition-all shadow-[0_4px_0_#2C3E50] active:shadow-none active:translate-y-1 text-xs sm:text-sm uppercase tracking-widest inline-flex items-center justify-center gap-2"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>Play Solo Now</span>
+            </button>
+          </div>
+
+          {/* 2P Pass & Play */}
+          <div className="bg-white rounded-3xl border-4 border-[#4ECDC4] p-4 sm:p-5 shadow-[6px_6px_0px_#2C3E50] flex flex-col justify-between gap-4">
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <div className="w-11 h-11 rounded-2xl bg-[#4ECDC4] border-2 border-[#2C3E50] shadow-[3px_3px_0px_#2C3E50] flex items-center justify-center text-white">
+                  <Users className="w-6 h-6" />
+                </div>
+                <span className="text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full bg-cyan-100 text-cyan-900 border border-cyan-300">
+                  2P Same Device
+                </span>
+              </div>
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-[#2C3E50]">
+                Pass &amp; Play
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 font-medium mt-1">
+                Challenge a friend head-to-head on one screen with zero internet needed.
+              </p>
+            </div>
+            <button
+              id="btn-play-pass-and-play"
+              type="button"
+              onClick={() => startLocalMatch('pass_and_play')}
+              className="w-full bg-[#4ECDC4] hover:bg-[#3BA9A2] text-white border-2 border-[#2C3E50] font-black py-3 px-4 rounded-2xl transition-all shadow-[0_4px_0_#2C3E50] active:shadow-none active:translate-y-1 text-xs sm:text-sm uppercase tracking-widest inline-flex items-center justify-center gap-2"
+            >
+              <Users className="w-4 h-4" />
+              <span>Start 2P Match</span>
+            </button>
+          </div>
+
+          {/* Optional Online Rooms */}
+          <div className="bg-white rounded-3xl border-4 border-[#2C3E50] p-4 sm:p-5 shadow-[6px_6px_0px_#FFE66D] flex flex-col justify-between gap-4">
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <div className="w-11 h-11 rounded-2xl bg-[#FFE66D] border-2 border-[#2C3E50] shadow-[3px_3px_0px_#2C3E50] flex items-center justify-center text-[#2C3E50]">
+                  <Wifi className="w-6 h-6" />
+                </div>
+                <span className="text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                  Optional Cloud
+                </span>
+              </div>
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-[#2C3E50]">
+                Online Rooms
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 font-medium mt-1">
+                Host a live room, share your room code, or join a friend&apos;s match online.
+              </p>
+            </div>
+            <button
+              id="btn-toggle-online-rooms"
+              type="button"
+              onClick={() => {
+                triggerHapticImpact('light');
+                setShowOnlinePanel((v) => !v);
+              }}
+              className="w-full bg-[#2C3E50] hover:bg-[#1A252F] text-white border-2 border-[#2C3E50] font-black py-3 px-4 rounded-2xl transition-all shadow-[0_4px_0_#FF6B6B] active:shadow-none active:translate-y-1 text-xs sm:text-sm uppercase tracking-widest inline-flex items-center justify-center gap-2"
+            >
+              <Wifi className="w-4 h-4" />
+              <span>{showOnlinePanel ? 'Hide Online Rooms' : 'Open Online Rooms'}</span>
+            </button>
+          </div>
+        </section>
+
+        {/* Subject Deck Picker + Player Names */}
+        <section className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+          {/* Subject Deck Selector */}
+          <div className="lg:col-span-3 bg-white rounded-3xl border-4 border-[#2C3E50] p-4 sm:p-5 shadow-[5px_5px_0px_#4ECDC4]">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-[#FF6B6B]" />
+                <h3 className="font-display text-base sm:text-lg font-bold text-[#2C3E50]">
+                  Science Question Deck
+                </h3>
+              </div>
+              <span className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
+                {QUESTION_SETS[deckKey].length} Cards
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {QUESTION_DECKS.map((deck) => {
+                const selected = deckKey === deck.key;
+                return (
+                  <button
+                    key={deck.key}
+                    id={`btn-deck-${deck.key}`}
+                    type="button"
+                    onClick={() => {
+                      triggerHapticImpact('light');
+                      setDeckKey(deck.key);
+                    }}
+                    className={`text-left p-2.5 sm:p-3 rounded-2xl border-2 transition-all ${
+                      selected
+                        ? 'bg-[#FFE66D] border-[#2C3E50] shadow-[3px_3px_0px_#2C3E50] -translate-y-0.5'
+                        : 'bg-[#FFF9F2] border-slate-200 hover:border-[#2C3E50]/50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0 border border-[#2C3E50]/40"
+                        style={{ backgroundColor: deck.accent }}
+                      />
+                      <span className="font-black text-xs sm:text-sm text-[#2C3E50] truncate">
+                        {deck.label}
+                      </span>
+                    </div>
+                    <p className="text-[10px] sm:text-[11px] text-slate-600 font-medium mt-1 line-clamp-2">
+                      {deck.subtitle}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Player Names Card */}
+          <div className="lg:col-span-2 bg-white rounded-3xl border-4 border-[#2C3E50] p-4 sm:p-5 shadow-[5px_5px_0px_#FF6B6B] flex flex-col justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <UserIcon className="w-4 h-4 text-[#4ECDC4]" />
+              <h3 className="font-display text-base sm:text-lg font-bold text-[#2C3E50]">
+                Player Names
+              </h3>
+            </div>
+            <div className="flex flex-col gap-2.5">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                  Player 1 (Yellow Square)
+                </span>
+                <input
+                  id="input-player1-name"
+                  type="text"
+                  maxLength={24}
+                  value={player1Name}
+                  onChange={(e) => setPlayer1Name(e.target.value)}
+                  placeholder="Player 1"
+                  className="w-full rounded-xl border-2 border-slate-300 focus:border-[#4ECDC4] focus:outline-none px-3 py-2 text-sm font-bold text-[#2C3E50] bg-[#FFF9F2]"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                  Player 2 (Pass &amp; Play Red Triangle)
+                </span>
+                <input
+                  id="input-player2-name"
+                  type="text"
+                  maxLength={24}
+                  value={player2Name}
+                  onChange={(e) => setPlayer2Name(e.target.value)}
+                  placeholder="Player 2"
+                  className="w-full rounded-xl border-2 border-slate-300 focus:border-[#FF6B6B] focus:outline-none px-3 py-2 text-sm font-bold text-[#2C3E50] bg-[#FFF9F2]"
+                />
+              </label>
+            </div>
+          </div>
+        </section>
+
+        {/* Optional Online Multiplayer Panel */}
+        {showOnlinePanel && (
+          <OnlineLobbyPanel
+            user={onlineUser}
+            busy={onlineBusy}
+            error={onlineError}
+            onClearError={() => setOnlineError(null)}
+            onCreateGame={() => void handleOnlineCreateGame()}
+            onJoinGame={(id) => void handleOnlineJoinGame(id)}
+            onAuthUserChange={(u) => setOnlineUser(u)}
+            onError={(msg) => setOnlineError(msg)}
+          />
         )}
       </main>
-    </div>
-  );
-}
 
-// ... ProfileSetup and Lobby remain effectively same but replace GameRoom usage
-
-
-function ProfileSetup({ user, onComplete }: { user: User, onComplete: () => void }) {
-  const [name, setName] = useState(user.displayName || '');
-  const [saving, setSaving] = useState(false);
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
-    setSaving(true);
-    try {
-      await setDoc(doc(db, 'users', user.uid), {
-        name: name.trim().slice(0, 50),
-        updatedAt: serverTimestamp()
-      });
-      onComplete();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div className="flex h-screen w-full items-center justify-center bg-[#FFF9F2] text-[#2C3E50] relative overflow-hidden">
-      <div className="absolute inset-0 opacity-20 pointer-events-none" style={{ backgroundImage: "radial-gradient(#FF6B6B 0.5px, transparent 0.5px)", backgroundSize: "24px 24px" }}></div>
-      <div className="bg-white p-8 rounded-3xl border-4 border-[#FF6B6B] text-center shadow-[8px_8px_0px_#2C3E50] relative z-10 max-w-md w-full mx-4">
-        <h2 className="text-3xl font-black mb-2 text-[#2C3E50]">Choose Player Name</h2>
-        <p className="text-gray-500 mb-6 font-medium">What should we call you in the game?</p>
-        <form onSubmit={handleSave} className="flex flex-col gap-4">
-          <input 
-            type="text" 
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="E.g. CoolPlayer99"
-            maxLength={20}
-            className="w-full border-4 border-gray-200 rounded-xl px-4 py-3 focus:outline-none focus:border-[#4ECDC4] font-bold text-[#2C3E50] transition-colors"
-          />
-          <button 
-            type="submit"
-            disabled={saving || !name.trim()}
-            className="w-full bg-[#4ECDC4] hover:bg-[#3BA9A2] disabled:opacity-50 disabled:cursor-not-allowed text-white font-black py-4 px-4 rounded-xl transition-all shadow-[0_4px_0_#2C3E50] active:shadow-none active:translate-y-1 text-sm uppercase tracking-widest"
-          >
-            {saving ? 'Saving...' : 'Start Playing'}
-          </button>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-function Lobby({ onCreate, onJoin, user }: { onCreate: () => void, onJoin: (id: string) => void, user: User | null }) {
-  const [waitingGames, setWaitingGames] = useState<any[]>([]);
-  const [joinId, setJoinId] = useState('');
-
-  useEffect(() => {
-    // Listen for waiting games
-    const q = query(collection(db, 'games'), where('status', '==', 'waiting'));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const games = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      setWaitingGames(games);
-    }, (err) => handleFirestoreError(err, OperationType.LIST, 'games'));
-    return unsubscribe;
-  }, []);
-
-  return (
-    <div className="max-w-md mx-auto w-full mt-12 space-y-8">
-      <div className="bg-white p-8 rounded-3xl border-4 border-[#FF6B6B] text-center shadow-[8px_8px_0px_#2C3E50]">
-        <div className="w-16 h-16 bg-[#4ECDC4] text-white rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-[4px_4px_0px_#2C3E50]">
-          <Plus className="w-8 h-8" />
-        </div>
-        <h2 className="text-3xl font-black mb-2 text-[#2C3E50]">Host a Game</h2>
-        <p className="text-gray-500 mb-8 font-medium">Create a new puzzle room and play.</p>
-        <button 
-          onClick={onCreate}
-          className="w-full bg-[#FF6B6B] hover:bg-[#D64545] text-white font-black py-4 px-4 rounded-full transition-all shadow-[0_4px_0_#2C3E50] active:shadow-none active:translate-y-1 text-sm uppercase tracking-widest"
-        >
-          Create Game
-        </button>
-      </div>
-
-      <div className="flex items-center gap-4">
-        <div className="h-1 bg-[#2C3E50] flex-1 rounded-full opacity-20"></div>
-        <span className="text-[#2C3E50] text-sm font-black uppercase tracking-widest opacity-50">OR JOIN</span>
-        <div className="h-1 bg-[#2C3E50] flex-1 rounded-full opacity-20"></div>
-      </div>
-
-      <div className="bg-white p-6 rounded-3xl border-4 border-[#2C3E50] shadow-[8px_8px_0px_#FF6B6B]">
-        <h3 className="text-xl font-black mb-4 text-[#2C3E50]">Join via Code</h3>
-        <div className="flex gap-3">
-          <input 
-            type="text" 
-            placeholder="Game ID"
-            value={joinId}
-            onChange={(e) => setJoinId(e.target.value)}
-            className="flex-1 border-4 border-gray-200 rounded-xl px-4 py-3 focus:outline-none focus:border-[#4ECDC4] font-bold text-[#2C3E50] transition-colors"
-          />
-          <button 
-            onClick={() => joinId && onJoin(joinId)}
-            disabled={!joinId}
-            className="bg-[#2C3E50] hover:bg-[#1A252F] disabled:bg-gray-200 disabled:text-gray-400 disabled:shadow-none text-white font-black py-3 px-8 rounded-xl transition-all shadow-[0_4px_0_#FF6B6B] active:shadow-none active:translate-y-1 text-sm uppercase tracking-widest"
-          >
-            Join
-          </button>
-        </div>
-      </div>
-
-      {waitingGames.length > 0 && (
-        <div className="pt-4">
-          <h3 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-4 text-center">Public Waiting Rooms</h3>
-          <div className="space-y-3">
-            {waitingGames.map(g => (
-              <div key={g.id} className="bg-white border-4 border-[#4ECDC4] rounded-2xl p-4 flex items-center justify-between shadow-[4px_4px_0px_#2C3E50]">
-                <span className="font-mono text-sm font-bold text-[#2C3E50]">{g.id.slice(0, 8)}...</span>
-                <div className="flex gap-2">
-                  <button 
-                    onClick={() => onJoin(g.id)}
-                    className="text-white bg-[#4ECDC4] hover:bg-[#3BA9A2] font-black text-xs px-4 py-2 rounded-lg uppercase tracking-widest shadow-[0_2px_0_#2C3E50] active:shadow-none active:translate-y-0.5 transition-all"
-                  >
-                    Join Game
-                  </button>
-                  {user && ['danieltagg@googlemai.com', 'danielptagg@gmail.com', 'danieltagg@googlemail.com', 'danielptagg@googlemail.com'].includes(user.email || '') && (
-                    <button 
-                      onClick={async (e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        if (confirm('Delete this game?')) {
-                          try {
-                            await deleteDoc(doc(db, 'games', g.id));
-                          } catch (err) {
-                            console.error('Failed to delete game', err);
-                            const msg = err instanceof Error ? err.message : String(err);
-                            alert('Failed to delete game: ' + msg);
-                          }
-                        }
-                      }}
-                      className="text-white bg-red-400 hover:bg-red-500 font-black text-xs px-3 py-2 rounded-lg uppercase tracking-widest shadow-[0_2px_0_#2C3E50] active:shadow-none active:translate-y-0.5 transition-all flex items-center justify-center"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+      {showAboutModal && (
+        <AboutPrivacyModal
+          onClose={() => setShowAboutModal(false)}
+          isMuted={isMuted}
+          onToggleMute={handleToggleMute}
+          onResetLocalData={handleResetLocalData}
+          onlineUser={
+            onlineUser
+              ? {
+                  uid: onlineUser.uid,
+                  email: onlineUser.email,
+                  isAnonymous: onlineUser.isAnonymous,
+                }
+              : null
+          }
+          onOnlineAccountDeleted={() => setOnlineUser(null)}
+        />
       )}
     </div>
   );
 }
 
-function GameRoom({ gameId, user, userName, onLeave, questions }: { gameId: string, user: User, userName: string, onLeave: () => void, questions: any[] }) {
+function OnlineLobbyPanel({
+  user,
+  busy,
+  error,
+  onClearError,
+  onCreateGame,
+  onJoinGame,
+  onAuthUserChange,
+  onError,
+}: {
+  user: User | null;
+  busy: boolean;
+  error: string | null;
+  onClearError: () => void;
+  onCreateGame: () => void;
+  onJoinGame: (id: string) => void;
+  onAuthUserChange: (u: User | null) => void;
+  onError: (msg: string) => void;
+}) {
+  const [authMode, setAuthMode] = useState<'guest' | 'signin' | 'signup'>('guest');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
+  const [joinId, setJoinId] = useState('');
+  const [waitingGames, setWaitingGames] = useState<Array<{ id: string }>>([]);
+
+  useEffect(() => {
+    if (!user) {
+      setWaitingGames([]);
+      return;
+    }
+    const db = getOnlineDb();
+    if (!db) return;
+    const q = query(collection(db, 'games'), where('status', '==', 'waiting'));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setWaitingGames(snap.docs.map((d) => ({ id: d.id })));
+      },
+      (err) => {
+        onError(formatFirestoreError(err, OperationType.LIST, 'games'));
+      },
+    );
+    return unsub;
+  }, [user, onError]);
+
+  const handleGuestConnect = async () => {
+    setAuthLoading(true);
+    onClearError();
+    try {
+      const u = await signInOnlineGuest();
+      onAuthUserChange(u);
+    } catch (err) {
+      onError(formatFirebaseAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthLoading(true);
+    onClearError();
+    try {
+      const u =
+        authMode === 'signup'
+          ? await signUpOnlineEmail(email, password)
+          : await signInOnlineEmail(email, password);
+      onAuthUserChange(u);
+      setPassword('');
+    } catch (err) {
+      onError(formatFirebaseAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  return (
+    <section
+      id="online-lobby-panel"
+      className="bg-white rounded-3xl border-4 border-[#2C3E50] p-4 sm:p-6 shadow-[6px_6px_0px_#2C3E50] flex flex-col gap-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="font-display text-lg sm:text-xl font-bold text-[#2C3E50]">
+            Online Multiplayer Rooms
+          </h3>
+          <p className="text-xs text-slate-500 font-medium">
+            Connect as a quick guest or with an optional email account to play across devices.
+          </p>
+        </div>
+        {user && (
+          <button
+            type="button"
+            onClick={() => void signOutOnline().then(() => onAuthUserChange(null))}
+            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border-2 border-[#2C3E50] text-xs font-black uppercase tracking-wider inline-flex items-center gap-1.5"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sign Out</span>
+          </button>
+        )}
+      </div>
+
+      {error && (
+        <div className="rounded-xl bg-red-50 border-2 border-[#FF6B6B] px-3.5 py-2.5 text-xs font-bold text-[#B91C1C]">
+          {error}
+        </div>
+      )}
+
+      {!user ? (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setAuthMode('guest')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider border-2 ${
+                authMode === 'guest'
+                  ? 'bg-[#4ECDC4] text-white border-[#2C3E50]'
+                  : 'bg-[#FFF9F2] text-[#2C3E50] border-slate-200'
+              }`}
+            >
+              Quick Guest
+            </button>
+            <button
+              type="button"
+              onClick={() => setAuthMode('signin')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider border-2 ${
+                authMode === 'signin'
+                  ? 'bg-[#FFE66D] text-[#2C3E50] border-[#2C3E50]'
+                  : 'bg-[#FFF9F2] text-[#2C3E50] border-slate-200'
+              }`}
+            >
+              Email Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => setAuthMode('signup')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider border-2 ${
+                authMode === 'signup'
+                  ? 'bg-[#FFE66D] text-[#2C3E50] border-[#2C3E50]'
+                  : 'bg-[#FFF9F2] text-[#2C3E50] border-slate-200'
+              }`}
+            >
+              Create Account
+            </button>
+          </div>
+
+          {authMode === 'guest' ? (
+            <button
+              id="btn-online-guest-signin"
+              type="button"
+              disabled={authLoading}
+              onClick={() => void handleGuestConnect()}
+              className="w-full sm:w-auto self-start bg-[#4ECDC4] hover:bg-[#3BA9A2] disabled:opacity-50 text-white border-2 border-[#2C3E50] font-black py-3 px-6 rounded-2xl shadow-[0_3px_0_#2C3E50] active:shadow-none active:translate-y-0.5 text-xs uppercase tracking-widest inline-flex items-center gap-2"
+            >
+              {authLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wifi className="w-4 h-4" />}
+              <span>{authLoading ? 'Connecting…' : 'Connect as Guest'}</span>
+            </button>
+          ) : (
+            <form onSubmit={handleEmailSubmit} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Email address"
+                className="rounded-xl border-2 border-slate-300 focus:border-[#4ECDC4] focus:outline-none px-3 py-2.5 text-sm font-bold text-[#2C3E50] bg-[#FFF9F2]"
+              />
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Password (6+ chars)"
+                className="rounded-xl border-2 border-slate-300 focus:border-[#4ECDC4] focus:outline-none px-3 py-2.5 text-sm font-bold text-[#2C3E50] bg-[#FFF9F2]"
+              />
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="bg-[#2C3E50] hover:bg-[#1A252F] disabled:opacity-50 text-white border-2 border-[#2C3E50] font-black py-2.5 px-4 rounded-xl text-xs uppercase tracking-widest"
+              >
+                {authLoading ? 'Please wait…' : authMode === 'signup' ? 'Create Account' : 'Sign In'}
+              </button>
+            </form>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-2xl bg-[#FFF9F2] border-2 border-[#FF6B6B] p-4 flex flex-col justify-between gap-3">
+            <div>
+              <h4 className="font-display text-base font-bold text-[#2C3E50]">Host New Room</h4>
+              <p className="text-xs text-slate-600 font-medium mt-0.5">
+                Create a live 3D board room and invite a friend with a shareable room code.
+              </p>
+            </div>
+            <button
+              id="btn-online-create-room"
+              type="button"
+              disabled={busy}
+              onClick={onCreateGame}
+              className="w-full bg-[#FF6B6B] hover:bg-[#E05252] disabled:opacity-50 text-white border-2 border-[#2C3E50] font-black py-2.5 px-4 rounded-xl shadow-[0_3px_0_#2C3E50] active:shadow-none active:translate-y-0.5 text-xs uppercase tracking-widest inline-flex items-center justify-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{busy ? 'Creating…' : 'Create Online Room'}</span>
+            </button>
+          </div>
+
+          <div className="rounded-2xl bg-[#FFF9F2] border-2 border-[#2C3E50] p-4 flex flex-col justify-between gap-3">
+            <div>
+              <h4 className="font-display text-base font-bold text-[#2C3E50]">Join via Room ID</h4>
+              <p className="text-xs text-slate-600 font-medium mt-0.5">
+                Paste a friend&apos;s room code to jump straight into their game.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="Room ID"
+                value={joinId}
+                onChange={(e) => setJoinId(e.target.value)}
+                className="flex-1 min-w-0 rounded-xl border-2 border-slate-300 focus:border-[#4ECDC4] focus:outline-none px-3 py-2 text-xs sm:text-sm font-bold text-[#2C3E50] bg-white"
+              />
+              <button
+                type="button"
+                disabled={!joinId.trim() || busy}
+                onClick={() => onJoinGame(joinId)}
+                className="bg-[#2C3E50] hover:bg-[#1A252F] disabled:opacity-40 text-white font-black py-2 px-4 rounded-xl text-xs uppercase tracking-widest shrink-0"
+              >
+                Join
+              </button>
+            </div>
+          </div>
+
+          {waitingGames.length > 0 && (
+            <div className="md:col-span-2">
+              <h4 className="text-[11px] font-black uppercase tracking-widest text-slate-400 mb-2">
+                Open Waiting Rooms
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {waitingGames.map((g) => (
+                  <div
+                    key={g.id}
+                    className="bg-[#FFF9F2] border-2 border-[#4ECDC4] rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2"
+                  >
+                    <span className="font-mono text-xs font-bold text-[#2C3E50] truncate">
+                      {g.id}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onJoinGame(g.id)}
+                      className="bg-[#4ECDC4] hover:bg-[#3BA9A2] text-white font-black text-[11px] px-3 py-1.5 rounded-lg uppercase tracking-wider shrink-0"
+                    >
+                      Join
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function OnlineGameRoom({
+  gameId,
+  user,
+  questions,
+  isMuted,
+  onToggleMute,
+  onOpenAbout,
+  onShareCode,
+  shareToast,
+  onLeave,
+  onPhaseChange,
+}: {
+  gameId: string;
+  user: User;
+  questions: (typeof QUESTION_SETS)[QuestionSetKey];
+  isMuted: boolean;
+  onToggleMute: () => void;
+  onOpenAbout: () => void;
+  onShareCode: (roomId: string) => void;
+  shareToast: string | null;
+  onLeave: () => void;
+  onPhaseChange: (phase: ScenePhase) => void;
+}) {
   const [game, setGame] = useState<any>(null);
+  const [roomError, setRoomError] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
     if (game?.status === 'playing') {
       setIsFullscreen(true);
-    } else {
-      setIsFullscreen(false);
     }
   }, [game?.status]);
 
   useEffect(() => {
-    const unsub = onSnapshot(doc(db, 'games', gameId), (docSnap) => {
-      if (docSnap.exists()) {
-        setGame(docSnap.data());
-      } else {
-        alert("Game not found.");
-        onLeave();
-      }
-    }, (error) => {
-      handleFirestoreError(error, OperationType.GET, `games/${gameId}`);
-    });
+    const db = getOnlineDb();
+    if (!db) {
+      setRoomError('Online connection unavailable.');
+      return;
+    }
+    const unsub = onSnapshot(
+      doc(db, 'games', gameId),
+      (docSnap) => {
+        if (docSnap.exists()) {
+          setGame(docSnap.data());
+        } else {
+          setRoomError('This room no longer exists.');
+        }
+      },
+      (err) => {
+        setRoomError(formatFirestoreError(err, OperationType.GET, `games/${gameId}`));
+      },
+    );
     return unsub;
-  }, [gameId, onLeave]);
+  }, [gameId]);
 
   const isHost = game?.players?.[0] === user.uid;
-  const isBotTurn = game?.turn?.startsWith('bot_');
+  const isBotTurn = Boolean(game?.turn?.startsWith('bot_'));
 
   const handleAddBot = async () => {
-    if (!game || game.status !== 'waiting' || !isHost) return;
-    const botId = `bot_${Math.random().toString(36).substr(2, 9)}`;
-    const botNames = ['Bot Alpha', 'Circuit', 'Byte', 'Bot Omega', 'Crank', 'Glitch', 'Sprocket', 'Rusty'];
+    const db = getOnlineDb();
+    if (!db || !game || game.status !== 'waiting' || !isHost) return;
+    const botId = `bot_${Math.random().toString(36).slice(2, 11)}`;
+    const botNames = ['Bot Alpha', 'Circuit', 'Byte', 'Bot Omega', 'Crank', 'Sprocket'];
     const botName = botNames[Math.floor(Math.random() * botNames.length)];
     try {
       await updateDoc(doc(db, 'games', gameId), {
@@ -407,17 +1138,18 @@ function GameRoom({ gameId, user, userName, onLeave, questions }: { gameId: stri
         players: [game.players[0], botId],
         playerNames: {
           ...(game.playerNames || {}),
-          [botId]: `🤖 ${botName}`
+          [botId]: `🤖 ${botName}`,
         },
-        updatedAt: serverTimestamp()
+        updatedAt: serverTimestamp(),
       });
     } catch (e) {
-      handleFirestoreError(e, OperationType.UPDATE, `games/${gameId}`);
+      setRoomError(formatFirestoreError(e, OperationType.UPDATE, `games/${gameId}`));
     }
   };
 
   const handleRestart = async () => {
-    if (game.status !== 'finished' || !isHost) return;
+    const db = getOnlineDb();
+    if (!db || !game || game.status !== 'finished' || !isHost) return;
     try {
       await updateDoc(doc(db, 'games', gameId), {
         status: 'playing',
@@ -430,55 +1162,67 @@ function GameRoom({ gameId, user, userName, onLeave, questions }: { gameId: stri
         slopes: {},
         extraSteps: {},
         lastEarnedBonus: {},
-        updatedAt: serverTimestamp()
+        updatedAt: serverTimestamp(),
       });
     } catch (e) {
-      handleFirestoreError(e, OperationType.UPDATE, `games/${gameId}`);
+      setRoomError(formatFirestoreError(e, OperationType.UPDATE, `games/${gameId}`));
     }
   };
 
-  if (!game) return (
-    <div className="flex-1 flex items-center justify-center">
-      <Loader2 className="animate-spin text-[#FF6B6B] h-12 w-12" />
-    </div>
-  );
+  if (roomError) {
+    return (
+      <div className="flex-1 flex items-center justify-center p-6">
+        <div className="bg-white border-4 border-[#2C3E50] rounded-3xl p-6 max-w-sm w-full text-center shadow-[6px_6px_0_#2C3E50]">
+          <p className="font-bold text-sm text-[#B91C1C] mb-4">{roomError}</p>
+          <button
+            type="button"
+            onClick={onLeave}
+            className="w-full bg-[#4ECDC4] text-white border-2 border-[#2C3E50] font-black py-2.5 rounded-xl text-xs uppercase tracking-widest"
+          >
+            Back to Menu
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!game) {
+    return (
+      <div className="flex-1 flex items-center justify-center">
+        <Loader2 className="animate-spin text-[#FF6B6B] h-10 w-10" />
+      </div>
+    );
+  }
 
   const myPlayerIndex = game.players.indexOf(user.uid);
   const isMyTurn = game.turn === user.uid;
 
-  const handleTurnEnd = async (correct: boolean, isBot: boolean = false) => {
-    if (game.status !== 'playing') return;
+  const handleTurnEnd = async (correct: boolean, isBot = false) => {
+    const db = getOnlineDb();
+    if (!db || game.status !== 'playing') return;
     if (!isBot && !isMyTurn) return;
-    // Only host drives bot actions
     if (isBot && (!isHost || !isBotTurn)) return;
-    
-    const turnIndex = isBot ? 1 : myPlayerIndex; // bot is always player 2
-    
-    // Check for fixed effect
+
+    const turnIndex = isBot ? 1 : myPlayerIndex;
     const playerUid = isBot ? game.players[1] : user.uid;
     const isFixed = game.activeEffects?.[playerUid] === 'fixed';
-    
+
     const newBoard = [...game.board];
-    let newEffects = { ...(game.activeEffects || {}) };
-    let newSlopes = { ...(game.slopes || {}) };
+    const newEffects = { ...(game.activeEffects || {}) };
+    const newSlopes = { ...(game.slopes || {}) };
 
     if (correct) {
       if (isFixed) {
-        // Clear the effect, but don't move
         delete newEffects[playerUid];
       } else {
         newBoard[turnIndex] += 1;
       }
-    } else {
-      if (isFixed) {
-         // Optionally clear it even if they get it wrong? Yes, next correct answer is nullified, or just next turn is.
-         delete newEffects[playerUid];
-      }
+    } else if (isFixed) {
+      delete newEffects[playerUid];
     }
-    
-    // Clear slope for the current player after their turn
+
     if (newSlopes[playerUid]) {
-        delete newSlopes[playerUid];
+      delete newSlopes[playerUid];
     }
 
     const targetSteps = 3 + (game.extraSteps?.[playerUid] || 0);
@@ -493,7 +1237,7 @@ function GameRoom({ gameId, user, userName, onLeave, questions }: { gameId: stri
           activeEffects: newEffects,
           status: 'finished',
           winner: isBot ? game.turn : user.uid,
-          updatedAt: serverTimestamp()
+          updatedAt: serverTimestamp(),
         });
       } else {
         await updateDoc(gRef, {
@@ -502,151 +1246,238 @@ function GameRoom({ gameId, user, userName, onLeave, questions }: { gameId: stri
           slopes: newSlopes,
           turn: nextTurn,
           turnCount: (game.turnCount || 0) + 1,
-          botBonusAnswered: false, // Reset bot's answer attempt flag
-          updatedAt: serverTimestamp()
+          botBonusAnswered: false,
+          updatedAt: serverTimestamp(),
         });
       }
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `games/${gameId}`);
+      setRoomError(formatFirestoreError(error, OperationType.UPDATE, `games/${gameId}`));
     }
   };
 
   const handleBonusEarned = async () => {
-    // Only fetch bonus once per turn per player
-    // This is simple so we don't spam if multiple questions are right
-    const bonuses = ['slope_opponent', 'stay_fixed', 'add_steps'];
-    
-    // Get last earned bonus for this user to avoid giving the same bonus consecutively
-    const lastBonus = game.lastEarnedBonus?.[user.uid];
-    const availableBonuses = lastBonus 
-      ? bonuses.filter(b => b !== lastBonus)
-      : bonuses;
-      
-    const randomBonus = availableBonuses[Math.floor(Math.random() * availableBonuses.length)];
-    
-    // For bot, it auto uses it? Let's just give it to them
+    const db = getOnlineDb();
+    if (!db) return;
+    const lastBonus = game.lastEarnedBonus?.[user.uid] as BonusType | undefined;
+    const randomBonus = rollNextBonus(lastBonus);
     const userBonuses = game.bonuses?.[user.uid] || [];
-    
     try {
       await updateDoc(doc(db, 'games', gameId), {
         bonuses: {
           ...(game.bonuses || {}),
-          [user.uid]: [...userBonuses, randomBonus]
+          [user.uid]: [...userBonuses, randomBonus],
         },
         lastEarnedBonus: {
           ...(game.lastEarnedBonus || {}),
-          [user.uid]: randomBonus
+          [user.uid]: randomBonus,
         },
-        updatedAt: serverTimestamp()
+        updatedAt: serverTimestamp(),
       });
-    } catch (e) {
-      handleFirestoreError(e, OperationType.UPDATE, `games/${gameId}`);
+    } catch {
+      // Non-fatal
     }
   };
 
   const applyBonus = async (bonus: string, index: number) => {
-    if (!isMyTurn) return;
-    
+    const db = getOnlineDb();
+    if (!db || !isMyTurn) return;
+
     const userBonuses = [...(game.bonuses?.[user.uid] || [])];
     userBonuses.splice(index, 1);
-    
+
     const opIdx = myPlayerIndex === 0 ? 1 : 0;
     const opUid = game.players[opIdx];
-    
-    let dbUpdate: any = {
+
+    const dbUpdate: Record<string, unknown> = {
       bonuses: {
         ...(game.bonuses || {}),
-        [user.uid]: userBonuses
+        [user.uid]: userBonuses,
       },
-      updatedAt: serverTimestamp()
+      updatedAt: serverTimestamp(),
     };
-    
+
     if (bonus === 'slope_opponent') {
-       dbUpdate['slopes'] = { ...(game.slopes || {}), [opUid]: true };
-       // and drop them to bottom
-       let newBoard = [...game.board];
-       newBoard[opIdx] = -1;
-       dbUpdate['board'] = newBoard;
+      dbUpdate.slopes = { ...(game.slopes || {}), [opUid]: true };
+      const newBoard = [...game.board];
+      newBoard[opIdx] = -1;
+      dbUpdate.board = newBoard;
     } else if (bonus === 'stay_fixed') {
-       dbUpdate['activeEffects'] = { ...(game.activeEffects || {}), [opUid]: 'fixed' };
+      dbUpdate.activeEffects = { ...(game.activeEffects || {}), [opUid]: 'fixed' };
     } else if (bonus === 'add_steps') {
-       dbUpdate['extraSteps'] = { ...(game.extraSteps || {}), [opUid]: (game.extraSteps?.[opUid] || 0) + 2 };
+      dbUpdate.extraSteps = {
+        ...(game.extraSteps || {}),
+        [opUid]: (game.extraSteps?.[opUid] || 0) + 2,
+      };
     }
-    
+
     try {
       await updateDoc(doc(db, 'games', gameId), dbUpdate);
-    } catch (e) {}
+    } catch {
+      // Non-fatal
+    }
   };
 
+  const winnerName = game.winner ? game.playerNames?.[game.winner] : undefined;
+
   return (
-    <div className="flex-1 flex flex-col md:flex-row gap-4 md:gap-6">
+    <div
+      className="flex-1 max-w-6xl w-full mx-auto p-3.5 sm:p-6 flex flex-col md:flex-row gap-4 md:gap-6 relative z-10"
+      style={{
+        paddingTop: 'max(0.875rem, calc(var(--sat) + 0.5rem))',
+        paddingBottom: 'max(1rem, calc(var(--sab) + 0.75rem))',
+      }}
+    >
       {/* 3D Viewport */}
-      <div 
-        className={isFullscreen 
-          ? "fixed inset-0 z-[100] bg-[#1A252F] pb-[env(safe-area-inset-bottom)]" 
-          : "flex-1 rounded-3xl md:rounded-[40px] overflow-hidden shadow-[0_20px_40px_-20px_rgba(44,62,80,0.5)] border-4 md:border-8 border-[#2C3E50] bg-[#1A252F] h-[50vh] md:h-auto md:min-h-[50vh] relative"
+      <div
+        className={
+          isFullscreen
+            ? 'fixed inset-0 z-[100] bg-[#1A252F]'
+            : 'flex-1 rounded-3xl overflow-hidden shadow-xl border-4 border-[#2C3E50] bg-[#1A252F] h-[52dvh] md:h-auto md:min-h-[60dvh] relative'
         }
       >
-        <button 
-          onClick={() => setIsFullscreen(!isFullscreen)}
-          className={`absolute z-10 p-2.5 sm:p-3 rounded-full bg-[#2C3E50]/80 text-white hover:bg-[#4ECDC4] transition-colors shadow-lg backdrop-blur ${isFullscreen ? 'top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))]' : 'top-3 sm:top-4 right-3 sm:right-4'}`}
+        <div
+          className="absolute z-20 flex items-center gap-1.5"
+          style={
+            isFullscreen
+              ? {
+                  top: 'max(0.75rem, calc(var(--sat) + 0.5rem))',
+                  right: 'max(0.75rem, calc(var(--sar) + 0.5rem))',
+                }
+              : { top: '0.75rem', right: '0.75rem' }
+          }
         >
-          {isFullscreen ? <Minimize2 className="w-4.5 h-4.5 sm:w-5 sm:h-5" /> : <Maximize2 className="w-4.5 h-4.5 sm:w-5 sm:h-5" />}
-        </button>
-        <GameScene 
-          board={game.board} 
-          myPlayerIndex={myPlayerIndex} 
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-label={isMuted ? 'Unmute sound' : 'Mute sound'}
+            className="p-2.5 rounded-full bg-[#2C3E50]/85 text-white hover:bg-[#4ECDC4] border border-white/20 shadow-lg backdrop-blur"
+          >
+            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenAbout}
+            aria-label="About and Privacy"
+            className="p-2.5 rounded-full bg-[#2C3E50]/85 text-white hover:bg-[#4ECDC4] border border-white/20 shadow-lg backdrop-blur"
+          >
+            <ShieldCheck className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsFullscreen((f) => !f)}
+            aria-label={isFullscreen ? 'Show room details' : 'Expand 3D board'}
+            className="p-2.5 rounded-full bg-[#2C3E50]/85 text-white hover:bg-[#4ECDC4] border border-white/20 shadow-lg backdrop-blur"
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+          </button>
+        </div>
+
+        <GameScene
+          board={game.board}
+          myPlayerIndex={myPlayerIndex}
           myPlayerUid={user.uid}
-          isMyTurn={isMyTurn} 
+          isMyTurn={isMyTurn}
           isBotTurn={isBotTurn && isHost}
-          onTurnEnd={handleTurnEnd} 
+          playerNames={[
+            game.playerNames?.[game.players[0]] || 'Player 1',
+            game.playerNames?.[game.players[1]] || 'Waiting…',
+          ]}
+          onTurnEnd={handleTurnEnd}
           onBonusEarned={handleBonusEarned}
-          status={game.status} 
+          status={game.status}
           turnCount={game.turnCount || 0}
           gameId={gameId}
           winner={game.winner}
-          slopes={[!!game.slopes?.[game.players[0]], !!game.slopes?.[game.players[1]]]}
-          isFrozen={[game.activeEffects?.[game.players[0]] === 'fixed', game.activeEffects?.[game.players[1]] === 'fixed']}
-          extraSteps={[game.extraSteps?.[game.players[0]] || 0, game.extraSteps?.[game.players[1]] || 0]}
+          winnerName={winnerName}
+          slopes={[Boolean(game.slopes?.[game.players[0]]), Boolean(game.slopes?.[game.players[1]])]}
+          isFrozen={[
+            game.activeEffects?.[game.players[0]] === 'fixed',
+            game.activeEffects?.[game.players[1]] === 'fixed',
+          ]}
+          extraSteps={[
+            game.extraSteps?.[game.players[0]] || 0,
+            game.extraSteps?.[game.players[1]] || 0,
+          ]}
           bonuses={game.bonuses?.[user.uid] || []}
           onApplyBonus={applyBonus}
           questions={questions}
+          canRestart={isHost}
+          onRestart={() => void handleRestart()}
+          onLeave={onLeave}
+          onPhaseChange={onPhaseChange}
         />
       </div>
 
-      {/* Side Panel */}
-      <div className="w-full md:w-80 flex flex-col gap-4 md:gap-6">
-        <div className="bg-white p-4 sm:p-6 rounded-2xl sm:rounded-3xl border-4 border-[#FF6B6B] text-center shadow-[4px_4px_0px_#2C3E50]">
-          <h3 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-3 sm:mb-4">Game Room</h3>
-          <div className="flex items-center justify-center gap-2 mb-4 sm:mb-6">
-            <span className="text-xs sm:text-sm font-mono bg-[#FFF9F2] border-2 border-[#2C3E50] py-2 px-3 rounded-xl font-bold text-[#2C3E50] shadow-sm select-all break-all w-full text-center">
+      {/* Room Sidebar */}
+      <div className="w-full md:w-80 flex flex-col gap-4">
+        <div className="bg-white p-4 sm:p-5 rounded-3xl border-4 border-[#FF6B6B] text-center shadow-[5px_5px_0px_#2C3E50]">
+          <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest mb-2.5">
+            Online Room Code
+          </h3>
+          <div className="flex items-center gap-2 mb-3">
+            <span className="text-xs font-mono bg-[#FFF9F2] border-2 border-[#2C3E50] py-2 px-3 rounded-xl font-bold text-[#2C3E50] select-all break-all flex-1 text-center">
               {gameId}
             </span>
+            <button
+              type="button"
+              onClick={() => onShareCode(gameId)}
+              aria-label="Share room code"
+              className="p-2.5 rounded-xl bg-[#FFE66D] hover:bg-[#FFD166] border-2 border-[#2C3E50] text-[#2C3E50] shadow-[2px_2px_0px_#2C3E50] active:shadow-none active:translate-y-0.5 shrink-0"
+            >
+              <Share2 className="w-4 h-4" />
+            </button>
           </div>
-          
-          <div className="space-y-3 text-left">
-            <div className={`p-3 sm:p-4 rounded-xl border-2 transition-all flex items-center justify-between shadow-sm ${game.turn === game.players[0] ? 'bg-[#FFE66D] border-[#2C3E50] opacity-100' : 'bg-gray-50 border-transparent opacity-60'}`}>
-              <div className="flex items-center gap-2 font-bold text-[#2C3E50] text-sm sm:text-base">
+          {shareToast && (
+            <p className="text-[11px] font-black text-emerald-700 mb-2">{shareToast}</p>
+          )}
+
+          <div className="space-y-2.5 text-left">
+            <div
+              className={`p-3 rounded-xl border-2 flex items-center justify-between ${
+                game.turn === game.players[0]
+                  ? 'bg-[#FFE66D] border-[#2C3E50]'
+                  : 'bg-slate-50 border-transparent opacity-65'
+              }`}
+            >
+              <span className="font-bold text-[#2C3E50] text-sm truncate">
                 {game.playerNames?.[game.players[0]] || 'Player 1'} (Yellow)
-              </div>
-              {myPlayerIndex === 0 && <span className="text-[10px] bg-black/10 px-2 py-1 rounded-lg uppercase tracking-widest font-black text-[#2C3E50]">You</span>}
+              </span>
+              {myPlayerIndex === 0 && (
+                <span className="text-[10px] bg-black/10 px-2 py-0.5 rounded-lg uppercase font-black">
+                  You
+                </span>
+              )}
             </div>
             {game.players[1] ? (
-              <div className={`p-3 sm:p-4 rounded-xl border-2 transition-all flex items-center justify-between shadow-sm ${game.turn === game.players[1] ? 'bg-[#FF6B6B] text-white border-[#2C3E50] opacity-100' : 'bg-gray-50 text-[#2C3E50] border-transparent opacity-60'}`}>
-                <div className="flex items-center gap-2 font-bold text-sm sm:text-base">
+              <div
+                className={`p-3 rounded-xl border-2 flex items-center justify-between ${
+                  game.turn === game.players[1]
+                    ? 'bg-[#FF6B6B] text-white border-[#2C3E50]'
+                    : 'bg-slate-50 text-[#2C3E50] border-transparent opacity-65'
+                }`}
+              >
+                <span className="font-bold text-sm truncate">
                   {game.playerNames?.[game.players[1]] || 'Player 2'} (Red)
-                </div>
-                {myPlayerIndex === 1 && <span className="text-[10px] bg-white/20 px-2 py-1 rounded-lg uppercase tracking-widest font-black text-white">You</span>}
+                </span>
+                {myPlayerIndex === 1 && (
+                  <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-lg uppercase font-black">
+                    You
+                  </span>
+                )}
               </div>
             ) : (
-              <div className="p-3 sm:p-4 bg-gray-50 rounded-xl border-2 border-transparent border-dashed border-gray-300 flex flex-col gap-2 sm:gap-3 items-center justify-center opacity-90">
-                <span className="text-xs font-bold text-gray-500 uppercase tracking-wider text-center">Waiting... Share ID</span>
+              <div className="p-3 bg-slate-50 rounded-xl border-2 border-dashed border-slate-300 flex flex-col gap-2 items-center">
+                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Waiting for Player 2…
+                </span>
                 {isHost && (
-                  <button 
-                    onClick={handleAddBot}
-                    className="bg-[#4ECDC4] hover:bg-[#3BA9A2] text-white font-bold py-2 px-4 rounded-xl shadow-sm transition-colors text-sm w-full flex items-center justify-center gap-2"
+                  <button
+                    type="button"
+                    onClick={() => void handleAddBot()}
+                    className="bg-[#4ECDC4] hover:bg-[#3BA9A2] text-white font-black py-2 px-4 rounded-xl text-xs uppercase tracking-wider w-full inline-flex items-center justify-center gap-1.5"
                   >
-                    <Bot size={16} /> Add Bot
+                    <Bot className="w-4 h-4" />
+                    <span>Add Bot Opponent</span>
                   </button>
                 )}
               </div>
@@ -654,28 +1485,10 @@ function GameRoom({ gameId, user, userName, onLeave, questions }: { gameId: stri
           </div>
         </div>
 
-        {game.status === 'finished' && (
-          <div className="bg-[#4ECDC4] border-4 border-[#2C3E50] p-6 rounded-3xl text-center shadow-[8px_8px_0px_#2C3E50]">
-            <h3 className="text-[#2C3E50] font-black text-xl uppercase tracking-tight mb-2">
-              {game.winner === game.players[myPlayerIndex] ? '🎊 Congratulations! 🎊' : 'Game Over!'}
-            </h3>
-            <p className="text-white font-bold text-lg mb-4">
-              {game.winner === 'draw' ? "It's a draw!" : (game.winner === game.players[myPlayerIndex] ? 'Victory!' : 'Defeat!')}
-            </p>
-            {isHost && (
-              <button
-                onClick={handleRestart}
-                className="bg-[#FFE66D] hover:bg-[#FFD166] text-[#2C3E50] border-4 border-[#2C3E50] font-black py-3 px-6 rounded-xl transition-all shadow-[4px_4px_0_#2C3E50] active:shadow-none active:translate-y-1 active:translate-x-1 text-sm uppercase tracking-widest w-full"
-              >
-                Play Again
-              </button>
-            )}
-          </div>
-        )}
-
-        <button 
+        <button
+          type="button"
           onClick={onLeave}
-          className="mt-auto bg-white border-4 border-[#2C3E50] text-[#2C3E50] hover:bg-gray-50 font-black py-4 px-6 rounded-2xl transition-all shadow-[0_4px_0_#2C3E50] active:shadow-none active:translate-y-1 text-sm uppercase tracking-widest"
+          className="mt-auto bg-white border-4 border-[#2C3E50] text-[#2C3E50] hover:bg-slate-50 font-black py-3.5 px-5 rounded-2xl shadow-[0_4px_0_#2C3E50] active:shadow-none active:translate-y-1 text-xs uppercase tracking-widest"
         >
           Leave Room
         </button>
@@ -683,4 +1496,3 @@ function GameRoom({ gameId, user, userName, onLeave, questions }: { gameId: stri
     </div>
   );
 }
-

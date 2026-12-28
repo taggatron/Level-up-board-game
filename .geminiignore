@@ -1,0 +1,13 @@
+# Exclude secrets, keystores, and credentials from AI model context
+.env
+.env.*
+!.env.example
+!.env.testflight.example
+*.p8
+*.p12
+*.jks
+*.keystore
+android/keystore.properties
+ios/build/
+android/app/build/
+node_modules/
