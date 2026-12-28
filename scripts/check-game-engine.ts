@@ -14,6 +14,13 @@ import {
   rollNextBonus,
   type BonusType,
 } from '../src/game/localGameEngine.ts';
+import {
+  awardRewardPoints,
+  BOARD_THEMES,
+  getNextLockedBoard,
+  getUnlockedBoardIds,
+  selectBoardTheme,
+} from '../src/game/boardThemes.ts';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -232,6 +239,42 @@ test('restartLocalGame clears board, effects, slopes, extra steps, and winner', 
   assert.deepEqual(restarted.extraSteps, {});
   assert.deepEqual(restarted.activeEffects, {});
   assert.deepEqual(restarted.slopes, {});
+});
+
+test('Board rewards unlock toybox_bright at 100 pts and obsidian_glass at 200 pts', () => {
+  assert.equal(BOARD_THEMES.length, 4);
+  assert.deepEqual(getUnlockedBoardIds(0), ['sunlit_wood', 'classic_wood']);
+  assert.equal(getNextLockedBoard(0)?.id, 'toybox_bright');
+
+  const initial = { points: 0, selectedBoard: 'sunlit_wood' as const };
+  // Reject selecting locked boards
+  assert.equal(selectBoardTheme(initial, 'toybox_bright').selectedBoard, 'sunlit_wood');
+  assert.equal(selectBoardTheme(initial, 'obsidian_glass').selectedBoard, 'sunlit_wood');
+  // Allow selecting free dark walnut board
+  assert.equal(selectBoardTheme(initial, 'classic_wood').selectedBoard, 'classic_wood');
+
+  // Earn 100 points -> unlock toybox_bright
+  const step1 = awardRewardPoints(initial, 100);
+  assert.equal(step1.nextState.points, 100);
+  assert.deepEqual(
+    step1.newlyUnlocked.map((b) => b.id),
+    ['toybox_bright'],
+  );
+  assert.equal(selectBoardTheme(step1.nextState, 'toybox_bright').selectedBoard, 'toybox_bright');
+  assert.equal(getNextLockedBoard(100)?.id, 'obsidian_glass');
+
+  // Earn 100 more points (200 total) -> unlock obsidian_glass
+  const step2 = awardRewardPoints(step1.nextState, 100);
+  assert.equal(step2.nextState.points, 200);
+  assert.deepEqual(
+    step2.newlyUnlocked.map((b) => b.id),
+    ['obsidian_glass'],
+  );
+  assert.equal(
+    selectBoardTheme(step2.nextState, 'obsidian_glass').selectedBoard,
+    'obsidian_glass',
+  );
+  assert.equal(getNextLockedBoard(200), null);
 });
 
 console.log(`\nGame engine unit tests: ${passed} passed, 0 failed.`);

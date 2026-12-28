@@ -28,6 +28,10 @@ import {
   Sparkles,
   BookOpen,
   User as UserIcon,
+  Star,
+  Lock,
+  Check,
+  Palette,
 } from 'lucide-react';
 import { GameScene, type ScenePhase } from './GameScene';
 import { AboutPrivacyModal } from './components/AboutPrivacyModal';
@@ -64,6 +68,20 @@ import {
   type LocalGameState,
   type QuestionSetKey,
 } from './game/localGameEngine';
+import {
+  awardRewardPoints,
+  BOARD_THEMES,
+  getBoardThemeDef,
+  getNextLockedBoard,
+  isBoardUnlocked,
+  loadPlayerRewards,
+  resetPlayerRewards,
+  REWARD_POINTS,
+  savePlayerRewards,
+  selectBoardTheme,
+  type BoardThemeId,
+  type PlayerRewardsState,
+} from './game/boardThemes';
 
 const LOCAL_PLAYER1_KEY = 'tiered_tactics_p1_name_v1';
 const LOCAL_PLAYER2_KEY = 'tiered_tactics_p2_name_v1';
@@ -111,6 +129,14 @@ export default function App() {
   );
   const [isMuted, setIsMuted] = useState<boolean>(() => soundEngine.isMuted());
   const [showAboutModal, setShowAboutModal] = useState(false);
+  const [rewards, setRewards] = useState<PlayerRewardsState>(() => loadPlayerRewards());
+  const [rewardToast, setRewardToast] = useState<{
+    id: number;
+    text: string;
+    isUnlock?: boolean;
+  } | null>(null);
+  const rewardToastTimerRef = useRef<number | null>(null);
+  const rewardToastIdRef = useRef(0);
 
   // Active match state (either offline local OR online room ID)
   const [localGame, setLocalGame] = useState<LocalGameState | null>(null);
@@ -207,6 +233,51 @@ export default function App() {
     return unsub;
   }, [showOnlinePanel, onlineGameId]);
 
+  useEffect(() => {
+    savePlayerRewards(rewards);
+  }, [rewards]);
+
+  useEffect(() => {
+    return () => {
+      if (rewardToastTimerRef.current !== null) {
+        window.clearTimeout(rewardToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showRewardToast = useCallback((text: string, isUnlock = false) => {
+    if (rewardToastTimerRef.current !== null) {
+      window.clearTimeout(rewardToastTimerRef.current);
+    }
+    const id = ++rewardToastIdRef.current;
+    setRewardToast({ id, text, isUnlock });
+    rewardToastTimerRef.current = window.setTimeout(() => {
+      setRewardToast((cur) => (cur?.id === id ? null : cur));
+      rewardToastTimerRef.current = null;
+    }, isUnlock ? 3600 : 2200);
+  }, []);
+
+  const grantPoints = useCallback(
+    (delta: number, label: string) => {
+      if (delta <= 0) return;
+      setRewards((prev) => {
+        const { nextState, newlyUnlocked } = awardRewardPoints(prev, delta);
+        if (newlyUnlocked.length > 0) {
+          soundEngine.play('victory');
+          showRewardToast(`Unlocked: ${newlyUnlocked[0].name}!`, true);
+        } else {
+          showRewardToast(`+${delta} pts · ${label}`, false);
+        }
+        return nextState;
+      });
+    },
+    [showRewardToast],
+  );
+
+  const handleSelectBoardTheme = useCallback((boardId: BoardThemeId) => {
+    setRewards((prev) => selectBoardTheme(prev, boardId));
+  }, []);
+
   // Deterministic state snapshot for automated verification
   useEffect(() => {
       (window as unknown as { render_game_to_text?: () => string }).render_game_to_text = () =>
@@ -222,10 +293,12 @@ export default function App() {
           winner: localGame?.winner ?? null,
           phase: scenePhase,
           muted: isMuted,
+          points: rewards.points,
+          selectedBoard: rewards.selectedBoard,
           aboutOpen: showAboutModal,
           onlinePanelOpen: showOnlinePanel,
         });
-  }, [localGame, onlineGameId, deckKey, scenePhase, isMuted, showAboutModal, showOnlinePanel]);
+  }, [localGame, onlineGameId, deckKey, scenePhase, isMuted, rewards.points, rewards.selectedBoard, showAboutModal, showOnlinePanel]);
 
   const handleToggleMute = useCallback(() => {
     const next = soundEngine.toggleMute();
@@ -235,6 +308,7 @@ export default function App() {
 
   const handleResetLocalData = useCallback(() => {
     clearLocalProfileStorage();
+    setRewards(resetPlayerRewards());
     setPlayer1Name('Player 1');
     setPlayer2Name('Player 2');
     setDeckKey('biology');
@@ -362,9 +436,17 @@ export default function App() {
       ? localGame.bonuses[activeUid] || []
       : localGame.bonuses[localGame.players[0]] || [];
     const winnerName = localGame.winner ? localGame.playerNames[localGame.winner] : undefined;
+    const isLightArena = getBoardThemeDef(rewards.selectedBoard).isLight;
+    const hudButtonClass = isLightArena
+      ? 'p-2.5 rounded-full bg-white/82 text-[#2C3E50] hover:bg-[#FFE66D]/70 border border-[#2C3E50]/15 transition-colors shadow-md backdrop-blur-[10px]'
+      : 'p-2.5 rounded-full bg-[#141D29]/75 text-white hover:bg-[#4ECDC4]/30 border border-white/12 transition-colors shadow-lg backdrop-blur-[10px]';
 
     return (
-      <div className="game-viewport relative bg-[#1A252F] overflow-hidden">
+      <div
+        className={`game-viewport relative overflow-hidden ${
+          isLightArena ? 'bg-[#EEF6F8]' : 'bg-[#0C1522]'
+        }`}
+      >
         <GameScene
           board={localGame.board}
           myPlayerIndex={isPassAndPlay ? activeTurnIndex : 0}
@@ -382,11 +464,22 @@ export default function App() {
             setLocalGame((prev) => {
               if (!prev) return null;
               const turnIdx: 0 | 1 = isBot ? 1 : prev.turn === prev.players[0] ? 0 : 1;
-              return resolveLocalTurn(prev, turnIdx, correct);
+              const next = resolveLocalTurn(prev, turnIdx, correct);
+              if (!isBot && correct) {
+                if (next.status === 'finished') {
+                  grantPoints(REWARD_POINTS.MATCH_WIN, 'Victory!');
+                } else {
+                  grantPoints(REWARD_POINTS.CORRECT_ANSWER, 'Correct Answer');
+                }
+              } else if (isBot && next.status === 'finished') {
+                grantPoints(REWARD_POINTS.MATCH_COMPLETE, 'Match Complete');
+              }
+              return next;
             });
           }}
           onBonusEarned={() => {
             setLocalGame((prev) => (prev ? awardBonusToPlayer(prev, prev.players[0]) : null));
+            grantPoints(REWARD_POINTS.BONUS_EARNED, 'Bonus Earned');
           }}
           status={localGame.status}
           turnCount={localGame.turnCount}
@@ -412,8 +505,14 @@ export default function App() {
               const actor = prev.mode === 'pass_and_play' ? prev.turn : prev.players[0];
               return applyBonusEffect(prev, actor, index);
             });
+            grantPoints(REWARD_POINTS.BONUS_USED, 'Power-Up Used');
           }}
           questions={QUESTION_SETS[localGame.deckKey]}
+          deckKey={localGame.deckKey}
+          boardTheme={rewards.selectedBoard}
+          rewardPoints={rewards.points}
+          onSelectBoardTheme={handleSelectBoardTheme}
+          rewardToast={rewardToast}
           canRestart
           onRestart={() => setLocalGame((prev) => (prev ? restartLocalGame(prev) : null))}
           onLeave={() => {
@@ -423,7 +522,7 @@ export default function App() {
           onPhaseChange={setScenePhase}
         />
 
-        {/* Floating Top-Right Controls (Safe-Area Aware) */}
+        {/* Floating Top-Right Frosted-Glass Controls (Safe-Area Aware) */}
         <div
           className="absolute z-20 flex items-center gap-1.5 sm:gap-2"
           style={{
@@ -436,7 +535,7 @@ export default function App() {
             type="button"
             aria-label={isMuted ? 'Unmute sound' : 'Mute sound'}
             onClick={handleToggleMute}
-            className="p-2.5 rounded-full bg-[#2C3E50]/85 text-white hover:bg-[#4ECDC4] border border-white/20 transition-colors shadow-lg backdrop-blur"
+            className={hudButtonClass}
           >
             {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
@@ -445,7 +544,7 @@ export default function App() {
             type="button"
             aria-label="About and Privacy"
             onClick={() => setShowAboutModal(true)}
-            className="p-2.5 rounded-full bg-[#2C3E50]/85 text-white hover:bg-[#4ECDC4] border border-white/20 transition-colors shadow-lg backdrop-blur"
+            className={hudButtonClass}
           >
             <ShieldCheck className="w-4 h-4" />
           </button>
@@ -458,7 +557,7 @@ export default function App() {
               setLocalGame(null);
               setScenePhase('idle');
             }}
-            className="p-2.5 rounded-full bg-[#FF6B6B]/90 text-white hover:bg-[#E05252] border border-white/20 transition-colors shadow-lg backdrop-blur"
+            className="p-2.5 rounded-full bg-[#FF6B6B]/85 text-white hover:bg-[#E05252] border border-white/20 transition-colors shadow-lg backdrop-blur-[10px]"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
@@ -506,6 +605,11 @@ export default function App() {
           onOpenAbout={() => setShowAboutModal(true)}
           onShareCode={handleShareCode}
           shareToast={shareToast}
+          boardTheme={rewards.selectedBoard}
+          rewardPoints={rewards.points}
+          onSelectBoardTheme={handleSelectBoardTheme}
+          rewardToast={rewardToast}
+          onGrantPoints={grantPoints}
           onLeave={() => {
             setOnlineGameId(null);
             window.location.hash = '';
@@ -779,6 +883,117 @@ export default function App() {
             </div>
           </div>
         </section>
+
+        {/* 3D Board Styles & Points Rewards */}
+        {(() => {
+          const nextLocked = getNextLockedBoard(rewards.points);
+          const progressPct = nextLocked
+            ? Math.min(100, Math.round((rewards.points / nextLocked.unlockPoints) * 100))
+            : 100;
+          return (
+            <section
+              id="board-rewards-section"
+              className="bg-white rounded-3xl border-4 border-[#2C3E50] p-4 sm:p-5 shadow-[5px_5px_0px_#FFE66D]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <Palette className="w-4 h-4 text-[#4ECDC4]" />
+                  <h3 className="font-display text-base sm:text-lg font-bold text-[#2C3E50]">
+                    3D Board Styles &amp; Rewards
+                  </h3>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FFE66D]/50 border-2 border-[#2C3E50] text-[11px] font-black text-[#2C3E50]">
+                    <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-600" />
+                    <span>{rewards.points} pts</span>
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-500 hidden sm:inline">
+                    {nextLocked
+                      ? `${nextLocked.unlockPoints - rewards.points} pts to ${nextLocked.name}`
+                      : 'All 4 Boards Unlocked!'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="w-full h-2 rounded-full bg-slate-100 border border-slate-200 overflow-hidden mb-3.5">
+                <div
+                  className="h-full bg-gradient-to-r from-[#4ECDC4] to-[#FFE66D] transition-all duration-500"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {BOARD_THEMES.map((def) => {
+                  const unlocked = isBoardUnlocked(def.id, rewards.points);
+                  const active = rewards.selectedBoard === def.id;
+                  return (
+                    <button
+                      key={def.id}
+                      id={`btn-board-${def.id}`}
+                      type="button"
+                      disabled={!unlocked}
+                      onClick={() => {
+                        if (!unlocked) return;
+                        triggerHapticImpact('light');
+                        handleSelectBoardTheme(def.id);
+                      }}
+                      className={`text-left rounded-2xl border-2 p-2.5 transition-all flex flex-col gap-2 ${
+                        active
+                          ? 'bg-[#FFE66D]/30 border-[#2C3E50] shadow-[3px_3px_0px_#2C3E50] -translate-y-0.5'
+                          : unlocked
+                            ? 'bg-[#FFF9F2] border-slate-200 hover:border-[#2C3E50]/60'
+                            : 'bg-slate-50 border-slate-200 opacity-65 cursor-not-allowed'
+                      }`}
+                    >
+                      <div
+                        className="w-full h-14 rounded-xl border border-[#2C3E50]/20 relative overflow-hidden flex items-center justify-center"
+                        style={{ background: def.swatchBg }}
+                      >
+                        <div
+                          className="w-12 h-5 rounded-md border border-white/40 shadow-md -rotate-6 flex items-center justify-center"
+                          style={{ backgroundColor: def.swatchSurface }}
+                        >
+                          <span
+                            className="w-3 h-3 rounded-sm"
+                            style={{ backgroundColor: def.swatchAccent }}
+                          />
+                        </div>
+                        {!unlocked && (
+                          <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 rounded-full bg-[#2C3E50]/85 text-white px-1.5 py-0.5 text-[9px] font-black">
+                            <Lock className="w-2.5 h-2.5" />
+                            {def.unlockPoints}
+                          </span>
+                        )}
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-black text-xs text-[#2C3E50] truncate">
+                            {def.name}
+                          </span>
+                          {active && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                        </div>
+                        <p className="text-[10px] text-slate-600 font-medium line-clamp-1 mt-0.5">
+                          {def.subtitle}
+                        </p>
+                      </div>
+                      <span
+                        className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full w-fit ${
+                          active
+                            ? 'bg-[#2C3E50] text-[#FFE66D]'
+                            : unlocked
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {active ? 'Active' : unlocked ? 'Unlocked' : `${def.unlockPoints} pts`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })()}
 
         {/* Optional Online Multiplayer Panel */}
         {showOnlinePanel && (
@@ -1094,6 +1309,11 @@ function OnlineGameRoom({
   onOpenAbout,
   onShareCode,
   shareToast,
+  boardTheme,
+  rewardPoints,
+  onSelectBoardTheme,
+  rewardToast,
+  onGrantPoints,
   onLeave,
   onPhaseChange,
 }: {
@@ -1105,6 +1325,11 @@ function OnlineGameRoom({
   onOpenAbout: () => void;
   onShareCode: (roomId: string) => void;
   shareToast: string | null;
+  boardTheme: BoardThemeId;
+  rewardPoints: number;
+  onSelectBoardTheme: (boardId: BoardThemeId) => void;
+  rewardToast: { id: number; text: string; isUnlock?: boolean } | null;
+  onGrantPoints: (delta: number, label: string) => void;
   onLeave: () => void;
   onPhaseChange: (phase: ScenePhase) => void;
 }) {
@@ -1256,6 +1481,11 @@ function OnlineGameRoom({
           winner: isBot ? game.turn : user.uid,
           updatedAt: serverTimestamp(),
         });
+        if (!isBot) {
+          onGrantPoints(REWARD_POINTS.MATCH_WIN, 'Victory!');
+        } else {
+          onGrantPoints(REWARD_POINTS.MATCH_COMPLETE, 'Match Complete');
+        }
       } else {
         await updateDoc(gRef, {
           board: newBoard,
@@ -1266,6 +1496,9 @@ function OnlineGameRoom({
           botBonusAnswered: false,
           updatedAt: serverTimestamp(),
         });
+        if (!isBot && correct) {
+          onGrantPoints(REWARD_POINTS.CORRECT_ANSWER, 'Correct Answer');
+        }
       }
     } catch (error) {
       setRoomError(formatFirestoreError(error, OperationType.UPDATE, `games/${gameId}`));
@@ -1290,6 +1523,7 @@ function OnlineGameRoom({
         },
         updatedAt: serverTimestamp(),
       });
+      onGrantPoints(REWARD_POINTS.BONUS_EARNED, 'Bonus Earned');
     } catch {
       // Non-fatal
     }
@@ -1422,6 +1656,15 @@ function OnlineGameRoom({
           bonuses={game.bonuses?.[user.uid] || []}
           onApplyBonus={applyBonus}
           questions={syncedQuestions}
+          deckKey={
+            typeof game.deckKey === 'string' && game.deckKey in QUESTION_SETS
+              ? (game.deckKey as QuestionSetKey)
+              : undefined
+          }
+          boardTheme={boardTheme}
+          rewardPoints={rewardPoints}
+          onSelectBoardTheme={onSelectBoardTheme}
+          rewardToast={rewardToast}
           canRestart={isHost}
           onRestart={() => void handleRestart()}
           onLeave={onLeave}

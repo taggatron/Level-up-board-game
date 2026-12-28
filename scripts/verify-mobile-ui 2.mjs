@@ -1,0 +1,303 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const root = path.resolve(__dirname, '..');
+
+let playwright;
+try {
+  playwright = await import('playwright');
+} catch {
+  // Fallback to sibling Dinoherder node_modules if running locally without duplicating playwright install
+  const siblingRequire = createRequire(
+    path.resolve(root, '..', 'Dinoherder', 'package.json'),
+  );
+  playwright = siblingRequire('playwright');
+}
+
+const { chromium } = playwright;
+
+assert.ok(
+  existsSync(path.join(root, 'dist', 'index.html')),
+  'Missing dist/index.html — run `npm run build` before `npm run test:ui`.',
+);
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitForHttp(url, timeoutMs = 20000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return;
+    } catch {
+      // booting
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`Timed out waiting for ${url}`);
+}
+
+const port = await getFreePort();
+const localVite = path.join(root, 'node_modules', '.bin', 'vite');
+const server = spawn(
+  existsSync(localVite) ? localVite : 'npx',
+  existsSync(localVite)
+    ? ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort']
+    : ['vite', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
+  { cwd: root, stdio: 'pipe' },
+);
+
+const baseUrl = `http://127.0.0.1:${port}`;
+let browser = null;
+let passed = 0;
+
+async function check(name, fn) {
+  await fn();
+  passed++;
+  console.log(`PASS: ${name}`);
+}
+
+async function createMobileContext(viewport, safeInsets, userAgent) {
+  const context = await browser.newContext({
+    viewport,
+    hasTouch: true,
+    isMobile: viewport.width < 900 && viewport.height < 900 ? true : viewport.width < 700,
+    userAgent,
+  });
+  await context.addInitScript((insets) => {
+    document.addEventListener('DOMContentLoaded', () => {
+      const s = document.documentElement.style;
+      s.setProperty('--sat', `${insets.top}px`);
+      s.setProperty('--sar', `${insets.right}px`);
+      s.setProperty('--sab', `${insets.bottom}px`);
+      s.setProperty('--sal', `${insets.left}px`);
+    });
+  }, safeInsets);
+  return context;
+}
+
+const IPHONE_UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+const IPAD_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+const ANDROID_UA =
+  'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+try {
+  await waitForHttp(`${baseUrl}/`);
+  browser = await chromium.launch({
+    headless: true,
+    args: ['--use-gl=angle', '--use-angle=swiftshader'],
+  });
+
+  // 1. iPhone Portrait (393x852): Offline Solo vs Bot, Zero External Requests, Deck Picker, Mobile Score Strip, Human + Bot Bonus Turn Race Guard, About & Privacy Reset
+  await check('iPhone Portrait (393x852): Zero external requests, Mobile HUD Score Strip, Solo + Bot Bonus turn handoff (no premature idle), About & Privacy Reset', async () => {
+    const context = await createMobileContext(
+      { width: 393, height: 852 },
+      { top: 59, right: 0, bottom: 34, left: 0 },
+      IPHONE_UA,
+    );
+    const page = await context.newPage();
+    const errors = [];
+    const externalRequests = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => {
+      if (m.type() === 'error') errors.push(m.text());
+    });
+    page.on('request', (req) => {
+      const url = req.url();
+      if (!url.startsWith(baseUrl) && !url.startsWith('data:') && !url.startsWith('blob:')) {
+        externalRequests.push(url);
+      }
+    });
+
+    await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+    await page.locator('#home-screen').waitFor({ state: 'visible' });
+
+    const homeOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    assert.equal(homeOverflow, false, 'iPhone Portrait Home screen has horizontal overflow');
+
+    // Select Physics deck & customize player name
+    await page.locator('#btn-deck-physics').click();
+    await page.locator('#input-player1-name').fill('Tesla');
+
+    // Open About & Privacy modal -> verify platform-neutral copy + test two-step Reset Data
+    await page.locator('#btn-header-about-privacy').click();
+    await page.locator('#about-privacy-title').waitFor({ state: 'visible' });
+    const modalText = (await page.locator('[role="dialog"]').textContent()) || '';
+    assert.ok(modalText.includes('Zero Cross-App Tracking'));
+    assert.ok(modalText.includes('Version 1.0.0'));
+    assert.equal(modalText.includes('NSPrivacyTracking'), false, 'Shared UI should not expose raw iOS plist keys');
+    await page.locator('#btn-reset-local-data').click();
+    await page.locator('#btn-reset-local-data').click();
+    assert.ok(((await page.locator('#btn-reset-local-data').textContent()) || '').includes('Reset Done'));
+    await page.locator('#btn-close-about-privacy').click();
+    await page.locator('#about-privacy-title').waitFor({ state: 'hidden' });
+
+    // Start Solo vs Bot match
+    await page.locator('#btn-deck-chemistry_c1').click();
+    await page.locator('#btn-play-solo').click();
+    await page.locator('#game-scene-viewport').waitFor({ state: 'visible' });
+    await page.locator('#btn-start-turn').waitFor({ state: 'visible' });
+    await page.locator('#hud-score-mobile').waitFor({ state: 'visible' });
+
+    // Turn 0 (Player 1): draw card -> answer -> wait until Bot's turn (turnCount === 1)
+    await page.locator('#btn-start-turn').click();
+    await page.locator('#trivia-card-modal').waitFor({ state: 'visible', timeout: 8000 });
+    await page.locator('#trivia-question-text').waitFor({ state: 'visible' });
+
+    const modalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    assert.equal(modalOverflow, false, 'iPhone Portrait Trivia modal has horizontal overflow');
+
+    await page.locator('#trivia-card-modal button[data-option-index="0"]').click();
+    await page.locator('#trivia-card-modal').waitFor({ state: 'hidden', timeout: 8000 });
+    await page.waitForFunction(() => JSON.parse(window.render_game_to_text()).turnCount === 1, {
+      timeout: 8000,
+    });
+
+    // Turn 1 (Bot turn + Human Bonus Chance): answer quickly and assert #btn-start-turn NEVER reappears on turnCount=1
+    await page.locator('#btn-start-turn').waitFor({ state: 'visible', timeout: 6000 });
+    await page.locator('#btn-start-turn').click();
+    await page.locator('#trivia-card-modal').waitFor({ state: 'visible', timeout: 8000 });
+    await page.locator('#btn-skip-bonus').waitFor({ state: 'visible' });
+    await page.locator('#trivia-card-modal button[data-option-index="0"]').click();
+
+    let sawBotAnswering = false;
+    let prematureIdleOnBotTurn = false;
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      const snap = await page.evaluate(() => ({
+        state: JSON.parse(window.render_game_to_text()),
+        btnVisible: Boolean(document.getElementById('btn-start-turn')),
+      }));
+      if (snap.state.phase === 'bot_answering') sawBotAnswering = true;
+      if (snap.state.turnCount === 1 && (snap.state.phase === 'idle' || snap.btnVisible)) {
+        prematureIdleOnBotTurn = true;
+      }
+      if (snap.state.turnCount === 2 && snap.state.phase === 'idle') break;
+      await page.waitForTimeout(150);
+    }
+    const afterBotState = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+    assert.equal(sawBotAnswering, true, 'Bot turn should transition cleanly through bot_answering after human bonus answer');
+    assert.equal(prematureIdleOnBotTurn, false, 'Bot turn must never flash back to idle / READY button before turnCount advances');
+    assert.equal(afterBotState.turnCount, 2, 'Turn count should advance cleanly from 1 to 2 after Bot turn');
+
+    // Return to main menu cleanly
+    await page.locator('#btn-hud-leave').click();
+    await page.locator('#home-screen').waitFor({ state: 'visible' });
+
+    assert.deepEqual(externalRequests, [], `Unexpected external requests during offline play: ${externalRequests.join(', ')}`);
+    assert.deepEqual(errors, [], `Console/page errors on iPhone Portrait: ${errors.join(' | ')}`);
+    await context.close();
+  });
+
+  // 2. iPhone Landscape (852x393) & iPhone SE Landscape (667x375): Pass & Play + Trivia Modal Fits Without Clipping
+  await check('iPhone Landscape (852x393) & iPhone SE Landscape (667x375): Pass & Play & unclipped Trivia Modal', async () => {
+    for (const [label, viewport, insets] of [
+      ['iPhone Landscape', { width: 852, height: 393 }, { top: 0, right: 59, bottom: 21, left: 59 }],
+      ['iPhone SE Landscape', { width: 667, height: 375 }, { top: 0, right: 0, bottom: 0, left: 0 }],
+    ]) {
+      const context = await createMobileContext(viewport, insets, IPHONE_UA);
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (m) => {
+        if (m.type() === 'error') errors.push(m.text());
+      });
+
+      await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+      await page.locator('#btn-play-pass-and-play').click();
+      await page.locator('#btn-start-turn').waitFor({ state: 'visible' });
+      await page.locator('#btn-start-turn').click();
+      await page.locator('#trivia-card-modal').waitFor({ state: 'visible', timeout: 8000 });
+
+      const dialogMetrics = await page.evaluate(() => {
+        const dialog = document.querySelector('#trivia-card-modal .safe-area-dialog');
+        const r = dialog ? dialog.getBoundingClientRect() : null;
+        return {
+          overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+          fitsHeight: r ? r.height <= window.innerHeight + 1 : false,
+          topOk: r ? r.top >= -1 : false,
+          bottomOk: r ? r.bottom <= window.innerHeight + 1 : false,
+        };
+      });
+      assert.equal(dialogMetrics.overflowX, false, `${label}: horizontal overflow`);
+      assert.equal(dialogMetrics.fitsHeight, true, `${label}: Trivia modal taller than viewport`);
+      assert.equal(dialogMetrics.topOk && dialogMetrics.bottomOk, true, `${label}: Trivia modal clipped vertically`);
+      assert.deepEqual(errors, [], `Errors on ${label}: ${errors.join(' | ')}`);
+      await context.close();
+    }
+  });
+
+  // 3. iPad Portrait, iPad Landscape, iPad Slide Over (320x1024), Android Phone (412x915) & Android Tablet (1280x800)
+  await check('iPad Universal (Portrait/Landscape/Slide Over) & Android Phone/Tablet: zero overflow & unclipped HUD', async () => {
+    for (const [label, viewport, insets, ua] of [
+      ['iPad Portrait', { width: 820, height: 1180 }, { top: 24, right: 0, bottom: 20, left: 0 }, IPAD_UA],
+      ['iPad Landscape', { width: 1180, height: 820 }, { top: 24, right: 0, bottom: 20, left: 0 }, IPAD_UA],
+      ['iPad Slide Over', { width: 320, height: 1024 }, { top: 24, right: 0, bottom: 20, left: 0 }, IPAD_UA],
+      ['Android Phone Portrait', { width: 412, height: 915 }, { top: 36, right: 0, bottom: 24, left: 0 }, ANDROID_UA],
+      ['Android Tablet Landscape', { width: 1280, height: 800 }, { top: 24, right: 0, bottom: 16, left: 0 }, ANDROID_UA],
+    ]) {
+      const context = await createMobileContext(viewport, insets, ua);
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (m) => {
+        if (m.type() === 'error') errors.push(m.text());
+      });
+
+      await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+      await page.locator('#home-screen').waitFor({ state: 'visible' });
+      const startOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      assert.equal(startOverflow, false, `${label}: Home screen horizontal overflow`);
+
+      await page.locator('#btn-play-solo').click();
+      await page.locator('#btn-start-turn').waitFor({ state: 'visible' });
+
+      const clipped = await page.evaluate(() => {
+        const bad = [];
+        for (const id of ['btn-hud-mute', 'btn-hud-about', 'btn-hud-leave', 'btn-start-turn', 'hud-turn-banner']) {
+          const el = document.getElementById(id);
+          if (!el) continue;
+          const r = el.getBoundingClientRect();
+          if (r.left < -1 || r.right > window.innerWidth + 1 || r.top < -1 || r.bottom > window.innerHeight + 1) {
+            bad.push(id);
+          }
+        }
+        return bad;
+      });
+      assert.deepEqual(clipped, [], `${label}: clipped HUD controls: ${clipped.join(', ')}`);
+      assert.deepEqual(errors, [], `Errors on ${label}: ${errors.join(' | ')}`);
+      await context.close();
+    }
+  });
+
+  console.log(`\nMobile UI verification: ${passed} passed, 0 failed.`);
+} finally {
+  if (browser) await browser.close().catch(() => {});
+  server.kill('SIGTERM');
+}
