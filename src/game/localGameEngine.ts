@@ -240,6 +240,33 @@ export function resolveTurnAnswer(
   };
 }
 
+/**
+ * Resolves a local match turn and, in 2-Player Pass & Play, awards a tactical bonus card
+ * when a player climbs to Tier 1 or Tier 2 (capped at 2 held bonuses) so both local players
+ * can trigger Slide, Freeze, and +2 Levels power-ups without needing a separate device.
+ */
+export function resolveLocalTurn(
+  state: LocalGameState,
+  turnIndex: 0 | 1,
+  correct: boolean,
+  rng: () => number = Math.random,
+): LocalGameState {
+  const prevTier = state.board[turnIndex];
+  const actorUid = state.players[turnIndex];
+  let next = resolveTurnAnswer(state, turnIndex, correct);
+  if (
+    state.mode === 'pass_and_play' &&
+    next.status === 'playing' &&
+    correct &&
+    next.board[turnIndex] > prevTier &&
+    next.board[turnIndex] >= 1 &&
+    (next.bonuses[actorUid]?.length ?? 0) < 2
+  ) {
+    next = awardBonusToPlayer(next, actorUid, rng);
+  }
+  return next;
+}
+
 export function awardBonusToPlayer(
   state: LocalGameState,
   playerUid: string,

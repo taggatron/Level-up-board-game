@@ -27,6 +27,8 @@ export interface NativeMobileRuntime {
   addBackButtonListener: (
     listener: (event: { canGoBack: boolean }) => void,
   ) => Promise<{ remove: () => Promise<void> }>;
+  minimizeApp?: () => Promise<void>;
+  exitApp?: () => Promise<void>;
   share: (options: { title: string; text: string; dialogTitle?: string }) => Promise<unknown>;
   impact: (style: ImpactStyle) => Promise<void>;
   notification: (type: NotificationType) => Promise<void>;
@@ -40,6 +42,8 @@ const defaultNativeRuntime: NativeMobileRuntime = {
   statusBarHide: () => StatusBar.hide(),
   addAppStateListener: (listener) => CapApp.addListener('appStateChange', listener),
   addBackButtonListener: (listener) => CapApp.addListener('backButton', listener),
+  minimizeApp: () => CapApp.minimizeApp(),
+  exitApp: () => CapApp.exitApp(),
   share: (options) => Share.share(options),
   impact: (style) => Haptics.impact({ style }),
   notification: (type) => Haptics.notification({ type }),
@@ -99,6 +103,8 @@ export function initNativeMobileExperience(
     | 'statusBarHide'
     | 'addAppStateListener'
     | 'addBackButtonListener'
+    | 'minimizeApp'
+    | 'exitApp'
   > = defaultNativeRuntime,
 ): () => void {
   if (!runtime.isNativePlatform()) {
@@ -132,7 +138,16 @@ export function initNativeMobileExperience(
   void runtime
     .addBackButtonListener(() => {
       if (disposed) return;
-      options.onHardwareBackButton?.();
+      const handled = options.onHardwareBackButton?.() === true;
+      if (!handled) {
+        if (runtime.minimizeApp) {
+          void runtime.minimizeApp().catch(() => {
+            void runtime.exitApp?.().catch(() => {});
+          });
+        } else if (runtime.exitApp) {
+          void runtime.exitApp().catch(() => {});
+        }
+      }
     })
     .then((handle) => {
       if (disposed) {

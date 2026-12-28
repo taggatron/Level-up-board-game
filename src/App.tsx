@@ -57,7 +57,7 @@ import {
   createLocalGameState,
   QUESTION_DECKS,
   QUESTION_SETS,
-  resolveTurnAnswer,
+  resolveLocalTurn,
   restartLocalGame,
   rollNextBonus,
   type BonusType,
@@ -125,8 +125,10 @@ export default function App() {
   const [shareToast, setShareToast] = useState<string | null>(null);
 
   const showAboutRef = useRef(showAboutModal);
+  const showOnlinePanelRef = useRef(showOnlinePanel);
   const activeMatchRef = useRef(Boolean(localGame || onlineGameId));
   showAboutRef.current = showAboutModal;
+  showOnlinePanelRef.current = showOnlinePanel;
   activeMatchRef.current = Boolean(localGame || onlineGameId);
 
   // Persist player preferences locally
@@ -172,6 +174,10 @@ export default function App() {
           window.location.hash = '';
           return true;
         }
+        if (showOnlinePanelRef.current) {
+          setShowOnlinePanel(false);
+          return true;
+        }
         return false;
       },
     });
@@ -203,20 +209,22 @@ export default function App() {
 
   // Deterministic state snapshot for automated verification
   useEffect(() => {
-    (window as unknown as { render_game_to_text?: () => string }).render_game_to_text = () =>
-      JSON.stringify({
-        screen: localGame ? 'local_game' : onlineGameId ? 'online_game' : 'home',
-        mode: localGame?.mode ?? (onlineGameId ? 'online' : null),
-        deckKey,
-        status: localGame?.status ?? null,
-        board: localGame?.board ?? null,
-        turn: localGame?.turn ?? null,
-        turnCount: localGame?.turnCount ?? 0,
-        phase: scenePhase,
-        muted: isMuted,
-        aboutOpen: showAboutModal,
-        onlinePanelOpen: showOnlinePanel,
-      });
+      (window as unknown as { render_game_to_text?: () => string }).render_game_to_text = () =>
+        JSON.stringify({
+          screen: localGame ? 'local_game' : onlineGameId ? 'online_game' : 'home',
+          mode: localGame?.mode ?? (onlineGameId ? 'online' : null),
+          deckKey,
+          status: localGame?.status ?? null,
+          board: localGame?.board ?? null,
+          turn: localGame?.turn ?? null,
+          turnCount: localGame?.turnCount ?? 0,
+          bonuses: localGame ? localGame.bonuses : null,
+          winner: localGame?.winner ?? null,
+          phase: scenePhase,
+          muted: isMuted,
+          aboutOpen: showAboutModal,
+          onlinePanelOpen: showOnlinePanel,
+        });
   }, [localGame, onlineGameId, deckKey, scenePhase, isMuted, showAboutModal, showOnlinePanel]);
 
   const handleToggleMute = useCallback(() => {
@@ -270,6 +278,7 @@ export default function App() {
       const gameRef = doc(collection(db, 'games'));
       await setDoc(gameRef, {
         id: gameRef.id,
+        deckKey,
         status: 'waiting',
         players: [onlineUser.uid],
         playerNames: { [onlineUser.uid]: cleanName },
@@ -305,10 +314,16 @@ export default function App() {
         return;
       }
       const data = gSnap.data();
-      if (data.status === 'waiting' && data.players?.[0] !== onlineUser.uid) {
+      const existingPlayers: string[] = Array.isArray(data.players) ? data.players : [];
+      const alreadyParticipant = existingPlayers.includes(onlineUser.uid);
+      if (!alreadyParticipant && data.status !== 'waiting') {
+        setOnlineError('This room is already full or finished. Join an open room or create a new one.');
+        return;
+      }
+      if (data.status === 'waiting' && existingPlayers[0] !== onlineUser.uid) {
         await updateDoc(gRef, {
           status: 'playing',
-          players: [data.players[0], onlineUser.uid],
+          players: [existingPlayers[0], onlineUser.uid],
           playerNames: {
             ...(data.playerNames || {}),
             [onlineUser.uid]: cleanName,
@@ -367,7 +382,7 @@ export default function App() {
             setLocalGame((prev) => {
               if (!prev) return null;
               const turnIdx: 0 | 1 = isBot ? 1 : prev.turn === prev.players[0] ? 0 : 1;
-              return resolveTurnAnswer(prev, turnIdx, correct);
+              return resolveLocalTurn(prev, turnIdx, correct);
             });
           }}
           onBonusEarned={() => {
@@ -825,7 +840,9 @@ function OnlineLobbyPanel({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
-  const [joinId, setJoinId] = useState('');
+  const [joinId, setJoinId] = useState(() =>
+    typeof window !== 'undefined' ? window.location.hash.slice(1).trim() : '',
+  );
   const [waitingGames, setWaitingGames] = useState<Array<{ id: string }>>([]);
 
   useEffect(() => {
@@ -1318,6 +1335,10 @@ function OnlineGameRoom({
   };
 
   const winnerName = game.winner ? game.playerNames?.[game.winner] : undefined;
+  const syncedQuestions =
+    typeof game.deckKey === 'string' && game.deckKey in QUESTION_SETS
+      ? QUESTION_SETS[game.deckKey as QuestionSetKey]
+      : questions;
 
   return (
     <div
@@ -1400,7 +1421,7 @@ function OnlineGameRoom({
           ]}
           bonuses={game.bonuses?.[user.uid] || []}
           onApplyBonus={applyBonus}
-          questions={questions}
+          questions={syncedQuestions}
           canRestart={isHost}
           onRestart={() => void handleRestart()}
           onLeave={onLeave}

@@ -108,15 +108,26 @@ def make_splash(icon_rgb: Image.Image, width: int, height: int) -> Image.Image:
 
 def make_adaptive_foreground(icon_rgb: Image.Image, canvas_px: int) -> Image.Image:
     """
-    Android adaptive icon layer is 108dp with a 66dp (~61%) guaranteed safe zone and
-    72dp visible viewport. Placing the full-bleed artwork at ~72% with subtle edge fade
-    inside the 108dp canvas keeps all pieces inside the safe zone on every launcher mask.
+    Android adaptive icon layer is 108dp with a 66dp (~61.1%) guaranteed safe zone and
+    72dp visible viewport. Placing the artwork at ~66% centered with a soft feathered edge
+    fade (no hard rounded-square border) keeps all hero pieces inside the 66dp safe circle
+    and blends seamlessly into the `#1A252F` background across circle, squircle, teardrop,
+    and parallax launcher masks.
     """
     layer = Image.new("RGBA", (canvas_px, canvas_px), (0, 0, 0, 0))
-    inner_px = int(round(canvas_px * 0.70))
-    emblem = make_rounded_emblem(icon_rgb, inner_px, radius_ratio=0.16)
+    inner_px = int(round(canvas_px * 0.66))
+    art = icon_rgb.resize((inner_px, inner_px), Image.Resampling.LANCZOS).convert("RGBA")
+
+    # Build a smooth feathered alpha mask so there is zero hard border seam on squircle/parallax masks
+    feather = max(4, int(round(inner_px * 0.09)))
+    mask = Image.new("L", (inner_px, inner_px), 0)
+    draw = ImageDraw.Draw(mask)
+    draw.ellipse((feather, feather, inner_px - 1 - feather, inner_px - 1 - feather), fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(radius=max(2, feather * 0.55)))
+    art.putalpha(mask)
+
     offset = (canvas_px - inner_px) // 2
-    layer.alpha_composite(emblem, (offset, offset))
+    layer.alpha_composite(art, (offset, offset))
     return layer
 
 

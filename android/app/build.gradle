@@ -9,8 +9,20 @@ def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 def keystorePropertiesFile = rootProject.file("keystore.properties")
 def keystoreProperties = new Properties()
+def hasValidReleaseKeystore = false
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+    def rawStorePath = keystoreProperties['storeFile']?.toString()?.trim()
+    def resolvedStorePath = rawStorePath?.startsWith("~/")
+        ? new File(System.getProperty("user.home"), rawStorePath.substring(2))
+        : (rawStorePath ? rootProject.file(rawStorePath) : null)
+    def hasPlaceholders = [
+        rawStorePath,
+        keystoreProperties['storePassword']?.toString(),
+        keystoreProperties['keyAlias']?.toString(),
+        keystoreProperties['keyPassword']?.toString(),
+    ].any { !it || it.trim().isEmpty() || it.contains("REPLACE_WITH") }
+    hasValidReleaseKeystore = !hasPlaceholders && resolvedStorePath != null && resolvedStorePath.exists()
 }
 
 android {
@@ -31,8 +43,11 @@ android {
     }
     signingConfigs {
         release {
-            if (keystorePropertiesFile.exists()) {
-                storeFile file(keystoreProperties['storeFile'])
+            if (hasValidReleaseKeystore) {
+                def rawStorePath = keystoreProperties['storeFile'].toString().trim()
+                storeFile rawStorePath.startsWith("~/")
+                    ? new File(System.getProperty("user.home"), rawStorePath.substring(2))
+                    : rootProject.file(rawStorePath)
                 storePassword keystoreProperties['storePassword']
                 keyAlias keystoreProperties['keyAlias']
                 keyPassword keystoreProperties['keyPassword']
@@ -43,7 +58,7 @@ android {
         release {
             minifyEnabled true
             shrinkResources true
-            if (keystorePropertiesFile.exists()) {
+            if (hasValidReleaseKeystore) {
                 signingConfig signingConfigs.release
             }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

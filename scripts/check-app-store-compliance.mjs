@@ -123,6 +123,19 @@ check('Offline-first gameplay, native splash hide, WKWebView-safe Auth, About & 
   assert.ok(firebaseTs.includes('initializeAuth'), 'firebase.ts must use WKWebView-safe initializeAuth');
   assert.ok(firebaseTs.includes('deleteOnlineAccount'), 'firebase.ts must support Account Deletion');
   assert.equal(/firebase\/analytics/.test(firebaseTs), false, 'firebase/analytics must not be imported');
+
+  const rules = readUtf8('firestore.rules');
+  assert.ok(
+    /match\s+\/users\/\{userId\}[\s\S]*?allow\s+delete\s*:\s*if\s+isSignedIn\(\)\s*&&\s*request\.auth\.uid\s*==\s*userId/.test(
+      rules,
+    ),
+    'firestore.rules must permit owners to delete /users/{userId} for Guideline 5.1.1(v) account deletion',
+  );
+  assert.equal(
+    /[A-Za-z0-9._%+-]+@(?:gmail|googlemail|googlemai|hotmail|outlook)\.com/i.test(rules),
+    false,
+    'firestore.rules must not hardcode personal email addresses',
+  );
 });
 
 check('Info.plist satisfies Apple App Store keys, Universal iPad orientations, encryption, and minimal permissions', () => {

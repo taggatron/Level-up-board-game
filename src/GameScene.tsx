@@ -218,9 +218,13 @@ export function GameScene({
   const [introDone, setIntroDone] = useState(false);
   const [hasStartedFirstTurn, setHasStartedFirstTurn] = useState(false);
   const [isTriviaDeckScattered, setIsTriviaDeckScattered] = useState(false);
+  const [bonusAttemptedTurnKey, setBonusAttemptedTurnKey] = useState<string | null>(null);
+  const [bonusStatusText, setBonusStatusText] = useState<string | null>(null);
 
   const timeoutRefs = useRef<number[]>([]);
   const onTurnEndRef = useRef(onTurnEnd);
+  const turnKey = `${gameId}:${turnCount}`;
+  const hasAttemptedBonusThisTurn = !isMyTurn && !isPassAndPlay && bonusAttemptedTurnKey === turnKey;
 
   const scheduleTimeout = (fn: () => void, ms: number) => {
     const id = window.setTimeout(() => {
@@ -274,8 +278,9 @@ export function GameScene({
     if (status === 'finished' && winner) {
       let confettiCanvas: HTMLCanvasElement | null = null;
       let confettiRunner: ReturnType<typeof confetti.create> | null = null;
+      let cleanupTimer: number | null = null;
 
-      const startTimer = scheduleTimeout(() => {
+      const startTimer = window.setTimeout(() => {
         soundEngine.play('victory');
         triggerHapticNotification('success');
 
@@ -296,7 +301,7 @@ export function GameScene({
           colors: ['#FFE66D', '#FF6B6B', '#4ECDC4'],
         });
 
-        scheduleTimeout(() => {
+        cleanupTimer = window.setTimeout(() => {
           try {
             confettiRunner?.reset();
             if (confettiCanvas && confettiCanvas.parentNode) {
@@ -310,6 +315,7 @@ export function GameScene({
 
       return () => {
         window.clearTimeout(startTimer);
+        if (cleanupTimer !== null) window.clearTimeout(cleanupTimer);
         try {
           confettiRunner?.reset();
           if (confettiCanvas && confettiCanvas.parentNode) {
@@ -323,18 +329,70 @@ export function GameScene({
   }, [status, winner]);
 
   useEffect(() => {
-    if (status === 'playing') {
+    if (status === 'playing' || status === 'finished') {
       clearAllTimeouts();
       setPhase('idle');
       setSelectedOption(null);
       setIsTriviaDeckScattered(false);
+      setBonusStatusText(null);
     }
   }, [turnCount, status, gameId]);
 
+  const runBotTurnResolution = (q: Question) => {
+    clearAllTimeouts();
+    setPhase('bot_answering');
+    setSelectedOption(null);
+
+    scheduleTimeout(() => {
+      const botCorrect = Math.random() > 0.4;
+      const botChoiceIdx = botCorrect
+        ? q.a
+        : (q.a + 1 + Math.floor(Math.random() * Math.max(1, q.options.length - 1))) %
+          q.options.length;
+      setSelectedOption(botChoiceIdx);
+      if (botCorrect) {
+        soundEngine.play('correct');
+        triggerHapticImpact('light');
+      } else {
+        soundEngine.play('wrong');
+      }
+
+      scheduleTimeout(() => {
+        setPhase('card_flying_out');
+        soundEngine.play('flip');
+        scheduleTimeout(() => {
+          setSelectedOption(null);
+          setBonusStatusText(null);
+          if (botCorrect) {
+            setPhase('piece_moving');
+            soundEngine.play('move');
+            scheduleTimeout(() => {
+              onTurnEndRef.current(true, true);
+              setPhase('idle');
+            }, 950);
+          } else {
+            onTurnEndRef.current(false, true);
+            setPhase('idle');
+          }
+        }, 750);
+      }, 1100);
+    }, 650);
+  };
+
+  const handleSkipBonusForBot = () => {
+    if (phase !== 'answering' || !isBotTurn || !question || selectedOption !== null) return;
+    setBonusAttemptedTurnKey(turnKey);
+    setBonusStatusText('Bot is answering…');
+    runBotTurnResolution(question);
+  };
+
   const handleStartTurn = () => {
+    if (phase !== 'idle') return;
+    if (hasAttemptedBonusThisTurn && !isBotTurn) return;
     soundEngine.unlock();
     triggerHapticImpact('medium');
     clearAllTimeouts();
+    setBonusStatusText(null);
     setPhase('hiding_ui');
 
     scheduleTimeout(() => {
@@ -353,36 +411,13 @@ export function GameScene({
         setPhase('answering');
 
         if (isBotTurn) {
+          // Give the human player 10 seconds to read & answer for a bonus card; if they answer
+          // sooner, handleAnswer cancels this fallback timer and hands off cleanly to the Bot.
           scheduleTimeout(() => {
-            const isCorrect = Math.random() > 0.4;
-            const selectedIdx = isCorrect
-              ? q.a
-              : (q.a + 1 + Math.floor(Math.random() * Math.max(1, q.options.length - 1))) %
-                q.options.length;
-            setSelectedOption(selectedIdx);
-            if (isCorrect) {
-              soundEngine.play('correct');
-              triggerHapticImpact('light');
-            } else {
-              soundEngine.play('wrong');
-            }
-
-            scheduleTimeout(() => {
-              setPhase('card_flying_out');
-              soundEngine.play('flip');
-              scheduleTimeout(() => {
-                if (isCorrect) {
-                  setPhase('piece_moving');
-                  soundEngine.play('move');
-                  scheduleTimeout(() => {
-                    onTurnEndRef.current(true, true);
-                  }, 1000);
-                } else {
-                  onTurnEndRef.current(false, true);
-                }
-              }, 800);
-            }, 1400);
-          }, 1800);
+            setBonusAttemptedTurnKey(turnKey);
+            setBonusStatusText('Time up for bonus — Bot is answering…');
+            runBotTurnResolution(q);
+          }, 10000);
         }
       }, 900);
     }, 260);
@@ -391,6 +426,7 @@ export function GameScene({
   const handleAnswer = (choiceIndex: number) => {
     if (phase !== 'answering' || !question || selectedOption !== null) return;
     soundEngine.unlock();
+    clearAllTimeouts();
 
     setSelectedOption(choiceIndex);
     const isCorrect = choiceIndex === question.a;
@@ -404,8 +440,21 @@ export function GameScene({
     }
 
     scheduleTimeout(() => {
+      if (isBotTurn) {
+        setBonusAttemptedTurnKey(turnKey);
+        if (isCorrect && onBonusEarned) {
+          onBonusEarned();
+          setBonusStatusText('Bonus card earned! Bot is answering…');
+        } else {
+          setBonusStatusText('Bot is answering…');
+        }
+        runBotTurnResolution(question);
+        return;
+      }
+
       setSelectedOption(null);
       if (!isMyTurn && !isPassAndPlay) {
+        setBonusAttemptedTurnKey(turnKey);
         if (isCorrect && onBonusEarned) {
           onBonusEarned();
           setPhase('card_flying_to_player');
@@ -519,8 +568,8 @@ export function GameScene({
         </Suspense>
       </Canvas>
 
-      {/* Top Safe-Area Turn Banner */}
-      <div className="safe-area-hud-top absolute left-0 right-0 pointer-events-none flex justify-center px-16 z-10">
+      {/* Top Safe-Area Turn Banner + Compact Mobile Portrait Score Strip */}
+      <div className="safe-area-hud-top absolute left-0 right-0 pointer-events-none flex flex-col items-center gap-1.5 px-14 sm:px-24 z-10">
         <div className="bg-[#2C3E50]/92 backdrop-blur px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-full border-2 border-[#FF6B6B] shadow-[0_4px_0_#111827] max-w-full">
           <p
             id="hud-turn-banner"
@@ -529,11 +578,35 @@ export function GameScene({
             {turnStatusLabel}
           </p>
         </div>
+
+        {playerNames && (
+          <div
+            id="hud-score-mobile"
+            className="flex sm:hidden items-center gap-2 bg-[#1A252F]/85 backdrop-blur border border-white/15 rounded-full px-3 py-1 text-[10px] font-black text-white shadow max-w-full"
+          >
+            <span className="inline-flex items-center gap-1 min-w-0">
+              <span className="w-2 h-2 rounded-xs bg-[#FFE66D] shrink-0" />
+              <span className="max-w-[5rem] truncate">{playerNames[0]}</span>
+              <span className="text-[#FFE66D]">
+                {(board[0] ?? 0) < 0 ? 'Base' : `L${board[0] ?? 0}`}
+              </span>
+            </span>
+            <span className="opacity-35">·</span>
+            <span className="inline-flex items-center gap-1 min-w-0">
+              <span className="w-2 h-2 rounded-xs bg-[#FF6B6B] shrink-0" />
+              <span className="max-w-[5rem] truncate">{playerNames[1]}</span>
+              <span className="text-[#FF6B6B]">
+                {(board[1] ?? 0) < 0 ? 'Base' : `L${board[1] ?? 0}`}
+              </span>
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* Compact Score Pill (Top-Left, Safe-Area Aware) */}
+      {/* Compact Score Pill (Top-Left on Tablet / Landscape, Safe-Area Aware) */}
       {playerNames && (
         <div
+          id="hud-score-desktop"
           className="absolute z-10 pointer-events-none hidden sm:flex items-center gap-2 bg-[#1A252F]/85 backdrop-blur border-2 border-white/15 rounded-2xl px-3 py-1.5 text-[11px] font-black text-white shadow-lg"
           style={{
             top: 'max(0.75rem, calc(var(--sat) + 0.5rem))',
@@ -543,13 +616,17 @@ export function GameScene({
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-sm bg-[#FFE66D] inline-block" />
             <span className="max-w-[7rem] truncate">{playerNames[0]}</span>
-            <span className="text-[#FFE66D]">L{Math.max(0, board[0] ?? 0)}</span>
+            <span className="text-[#FFE66D]">
+              {(board[0] ?? 0) < 0 ? 'Base' : `L${board[0] ?? 0}`}
+            </span>
           </span>
           <span className="opacity-35">·</span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-sm bg-[#FF6B6B] inline-block" />
             <span className="max-w-[7rem] truncate">{playerNames[1]}</span>
-            <span className="text-[#FF6B6B]">L{Math.max(0, board[1] ?? 0)}</span>
+            <span className="text-[#FF6B6B]">
+              {(board[1] ?? 0) < 0 ? 'Base' : `L${board[1] ?? 0}`}
+            </span>
           </span>
         </div>
       )}
@@ -569,21 +646,27 @@ export function GameScene({
             exit={{ opacity: 0, scale: 0.9, y: '-140%', x: '-50%', transition: { duration: 0.2 } }}
             className="absolute top-[28%] sm:top-1/3 left-1/2 transform pointer-events-auto z-10 max-w-[calc(100vw-2rem)]"
           >
-            <button
-              id="btn-start-turn"
-              type="button"
-              onClick={handleStartTurn}
-              className="bg-[#FFE66D] hover:bg-[#FFD166] text-[#2C3E50] border-3 sm:border-4 border-[#2C3E50] font-black py-2.5 sm:py-3.5 px-5 sm:px-7 rounded-full transition-all shadow-[3px_3px_0_#2C3E50] sm:shadow-[4px_4px_0_#2C3E50] active:shadow-none active:translate-y-1 active:translate-x-1 text-xs sm:text-base tracking-wider flex items-center justify-center gap-2 whitespace-nowrap"
-            >
-              <span>
-                {isPassAndPlay
-                  ? `DRAW CARD (${activePlayerIndex === 0 ? 'P1' : 'P2'})`
-                  : isMyTurn
-                    ? "I'M READY, LET'S GO!"
-                    : 'READY (BONUS CHANCE)'}
-              </span>
-              <MoveRight className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-            </button>
+            {hasAttemptedBonusThisTurn && !isBotTurn ? (
+              <div className="bg-[#2C3E50]/90 text-white border-2 border-white/25 font-black py-2.5 px-5 rounded-full text-xs sm:text-sm tracking-wider shadow-lg whitespace-nowrap">
+                Bonus Used · Waiting for Opponent…
+              </div>
+            ) : (
+              <button
+                id="btn-start-turn"
+                type="button"
+                onClick={handleStartTurn}
+                className="bg-[#FFE66D] hover:bg-[#FFD166] text-[#2C3E50] border-3 sm:border-4 border-[#2C3E50] font-black py-2.5 sm:py-3.5 px-5 sm:px-7 rounded-full transition-all shadow-[3px_3px_0_#2C3E50] sm:shadow-[4px_4px_0_#2C3E50] active:shadow-none active:translate-y-1 active:translate-x-1 text-xs sm:text-base tracking-wider flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <span>
+                  {isPassAndPlay
+                    ? `DRAW CARD (${activePlayerIndex === 0 ? 'P1' : 'P2'})`
+                    : isMyTurn
+                      ? "I'M READY, LET'S GO!"
+                      : 'READY (BONUS CHANCE)'}
+                </span>
+                <MoveRight className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+              </button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
@@ -646,11 +729,22 @@ export function GameScene({
           className="safe-area-modal fixed inset-0 z-30 flex items-center justify-center pointer-events-auto bg-black/35 backdrop-blur-sm"
         >
           <div className="safe-area-dialog bg-white max-w-none sm:max-w-[520px] rounded-2xl sm:rounded-3xl p-4 sm:p-6 md:p-8 border-4 sm:border-6 border-[#2C3E50] shadow-[6px_6px_0_#2C3E50] flex flex-col justify-between gap-3 sm:gap-4 overflow-y-auto">
-            <div className="flex justify-between items-center text-[10px] sm:text-xs font-black uppercase text-slate-400 tracking-widest border-b-2 border-slate-100 pb-2 shrink-0">
+            <div className="flex justify-between items-center gap-2 text-[10px] sm:text-xs font-black uppercase text-slate-400 tracking-widest border-b-2 border-slate-100 pb-2 shrink-0">
               <span>{isMyTurn || isPassAndPlay ? 'Trivia Challenge' : 'Bonus Card Challenge'}</span>
-              {isBotTurn && (
-                <span className="text-[#FF6B6B] animate-pulse">Bot is thinking…</span>
-              )}
+              {phase === 'bot_answering' ? (
+                <span id="trivia-bot-status" className="text-[#FF6B6B] animate-pulse">
+                  {bonusStatusText || 'Bot is answering…'}
+                </span>
+              ) : isBotTurn ? (
+                <button
+                  id="btn-skip-bonus"
+                  type="button"
+                  onClick={handleSkipBonusForBot}
+                  className="text-[#2C3E50] bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg border border-slate-300 text-[10px] font-black uppercase tracking-wider"
+                >
+                  Skip Bonus
+                </button>
+              ) : null}
             </div>
 
             <h2
@@ -925,8 +1019,9 @@ function Board({
   );
 }
 
+const MAX_SLIDE_PARTICLES = 64;
+
 interface SlideParticle {
-  id: number;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   life: number;
@@ -955,11 +1050,16 @@ function Piece({
 }) {
   const ref = useRef<THREE.Group>(null);
   const meshRef = useRef<THREE.Mesh>(null);
+  const slideParticlesRef = useRef<THREE.InstancedMesh>(null);
   const collidedRef = useRef(false);
 
-  const [particles, setParticles] = useState<SlideParticle[]>([]);
-  const particleIdRef = useRef(0);
   const particleArrayRef = useRef<SlideParticle[]>([]);
+  const particleDummy = useMemo(() => new THREE.Object3D(), []);
+  const particleColor = useMemo(() => new THREE.Color(), []);
+  const activeEmissiveColor = useMemo(
+    () => new THREE.Color(piece === 1 ? '#FFE66D' : '#FF6B6B'),
+    [piece],
+  );
 
   const anim = useRef({
     active: false,
@@ -1114,7 +1214,7 @@ function Piece({
       if (material) {
         if (isActive && !isFrozen) {
           material.emissiveIntensity = 0.3 + Math.sin(state.clock.getElapsedTime() * 4) * 0.2;
-          material.emissive = new THREE.Color(piece === 1 ? '#FFE66D' : '#FF6B6B');
+          material.emissive.copy(activeEmissiveColor);
         } else {
           material.emissiveIntensity = 0;
           material.emissive.setHex(0x000000);
@@ -1122,17 +1222,19 @@ function Piece({
       }
     }
 
-    let list = [...particleArrayRef.current];
-    list = list
-      .map((p) => {
-        p.life -= delta * 1.8;
-        p.pos.x += p.vel.x * delta;
-        p.pos.y += p.vel.y * delta;
-        p.pos.z += p.vel.z * delta;
-        p.vel.y -= delta * 0.5;
-        return p;
-      })
-      .filter((p) => p.life > 0);
+    const list = particleArrayRef.current;
+    let writeIdx = 0;
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      p.life -= delta * 1.8;
+      if (p.life <= 0) continue;
+      p.pos.x += p.vel.x * delta;
+      p.pos.y += p.vel.y * delta;
+      p.pos.z += p.vel.z * delta;
+      p.vel.y -= delta * 0.5;
+      list[writeIdx++] = p;
+    }
+    list.length = writeIdx;
 
     if (anim.current.active && anim.current.isSlideAnimation && ref.current) {
       const duration = 3.5;
@@ -1142,13 +1244,11 @@ function Piece({
 
       if (t < 0.5) {
         const count = Math.random() > 0.3 ? 2 : 1;
-        for (let k = 0; k < count; k++) {
-          particleIdRef.current++;
+        for (let k = 0; k < count && list.length < MAX_SLIDE_PARTICLES; k++) {
           const spawnPos = ref.current.position
             .clone()
             .add(new THREE.Vector3((Math.random() - 0.5) * 0.3, -0.15, (Math.random() - 0.5) * 0.3));
           list.push({
-            id: particleIdRef.current,
             pos: spawnPos,
             vel: new THREE.Vector3(
               (Math.random() - 0.5) * 0.4,
@@ -1161,8 +1261,7 @@ function Piece({
           });
         }
       } else if (t >= 0.5 && t < 0.75) {
-        for (let k = 0; k < 4; k++) {
-          particleIdRef.current++;
+        for (let k = 0; k < 4 && list.length < MAX_SLIDE_PARTICLES; k++) {
           const spawnPos = ref.current.position
             .clone()
             .add(
@@ -1176,7 +1275,6 @@ function Piece({
           const theta = Math.random() * Math.PI * 2;
           const phi = Math.acos(Math.random() * 2 - 1);
           list.push({
-            id: particleIdRef.current,
             pos: spawnPos,
             vel: new THREE.Vector3(
               speed * Math.sin(phi) * Math.cos(theta),
@@ -1191,9 +1289,30 @@ function Piece({
       }
     }
 
-    particleArrayRef.current = list;
-    if (list.length > 0 || particles.length > 0) {
-      setParticles(list.map((p) => ({ ...p, pos: p.pos.clone() })));
+    const instMesh = slideParticlesRef.current;
+    if (instMesh) {
+      if (list.length === 0) {
+        instMesh.visible = false;
+      } else {
+        instMesh.visible = true;
+        const originX = ref.current ? ref.current.position.x : 0;
+        const originY = ref.current ? ref.current.position.y : 0;
+        const originZ = ref.current ? ref.current.position.z : 0;
+        const count = Math.min(list.length, MAX_SLIDE_PARTICLES);
+        for (let i = 0; i < count; i++) {
+          const p = list[i];
+          const s = Math.max(0.001, p.size * Math.min(1, p.life));
+          particleDummy.position.set(p.pos.x - originX, p.pos.y - originY, p.pos.z - originZ);
+          particleDummy.scale.set(s, s, s);
+          particleDummy.updateMatrix();
+          instMesh.setMatrixAt(i, particleDummy.matrix);
+          particleColor.set(p.color);
+          instMesh.setColorAt(i, particleColor);
+        }
+        instMesh.count = count;
+        instMesh.instanceMatrix.needsUpdate = true;
+        if (instMesh.instanceColor) instMesh.instanceColor.needsUpdate = true;
+      }
     }
   });
 
@@ -1210,19 +1329,15 @@ function Piece({
         />
       </mesh>
       {isFrozen && <FreezeEffect />}
-      {particles.map((p) => (
-        <mesh
-          key={p.id}
-          position={[
-            p.pos.x - (ref.current ? ref.current.position.x : 0),
-            p.pos.y - (ref.current ? ref.current.position.y : 0),
-            p.pos.z - (ref.current ? ref.current.position.z : 0),
-          ]}
-        >
-          <boxGeometry args={[p.size, p.size, p.size]} />
-          <meshBasicMaterial color={p.color} transparent opacity={p.life * 0.7} depthWrite={false} />
-        </mesh>
-      ))}
+      <instancedMesh
+        ref={slideParticlesRef}
+        args={[undefined, undefined, MAX_SLIDE_PARTICLES]}
+        visible={false}
+        frustumCulled={false}
+      >
+        <boxGeometry args={[1, 1, 1]} />
+        <meshBasicMaterial transparent opacity={0.75} depthWrite={false} />
+      </instancedMesh>
     </group>
   );
 }
@@ -1349,6 +1464,7 @@ function DeckCard({
     () => new THREE.Euler(-Math.PI / 2, 0, (index - 5) * 0.015 + 0.04 * ((index % 3) - 1)),
     [index],
   );
+  const scratchQuat = useMemo(() => new THREE.Quaternion(), []);
 
   const CARD_SCATTER_DATA = useMemo(
     () => [
@@ -1372,7 +1488,8 @@ function DeckCard({
     const targetR = scattered ? CARD_SCATTER_DATA[index % 10].rot : standardRot;
 
     ref.current.position.lerp(targetP, delta * 9);
-    ref.current.quaternion.slerp(new THREE.Quaternion().setFromEuler(targetR), delta * 9);
+    scratchQuat.setFromEuler(targetR);
+    ref.current.quaternion.slerp(scratchQuat, delta * 9);
   });
 
   return (
@@ -1599,6 +1716,7 @@ function FireworkMote({
   const [isFlying, setIsFlying] = useState(false);
   const isFlyingRef = useRef(false);
 
+  const fireworkDummy = useMemo(() => new THREE.Object3D(), []);
   const particleVels = useMemo(() => {
     const vels = [];
     for (let i = 0; i < 40; i++) {
@@ -1652,18 +1770,17 @@ function FireworkMote({
         particlesRef.current.visible = true;
         const explodedTime = gt - (delay + 1.5);
         if (explodedTime < 1.5) {
-          const dummy = new THREE.Object3D();
           const animProgress = explodedTime / 1.5;
           for (let i = 0; i < 40; i++) {
             const vel = particleVels[i];
             const pX = x + vel.x * explodedTime;
             const pY = targetY + vel.y * explodedTime - 3.5 * explodedTime * explodedTime;
             const pZ = z + vel.z * explodedTime;
-            dummy.position.set(pX, pY, pZ);
+            fireworkDummy.position.set(pX, pY, pZ);
             const pScale = Math.max(0, 1 - animProgress);
-            dummy.scale.set(pScale, pScale, pScale);
-            dummy.updateMatrix();
-            particlesRef.current.setMatrixAt(i, dummy.matrix);
+            fireworkDummy.scale.set(pScale, pScale, pScale);
+            fireworkDummy.updateMatrix();
+            particlesRef.current.setMatrixAt(i, fireworkDummy.matrix);
           }
           particlesRef.current.instanceMatrix.needsUpdate = true;
           const mat = particlesRef.current.material as THREE.MeshBasicMaterial;

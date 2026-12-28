@@ -94,8 +94,17 @@ check('MainActivity enables Edge-to-Edge, display cutout support, immersive bars
   const mainActivity = readUtf8('android/app/src/main/java/com/tieredtactics/app/MainActivity.java');
   assert.ok(mainActivity.includes('package com.tieredtactics.app;'));
   assert.ok(mainActivity.includes('EdgeToEdge.enable(this)'));
-  assert.ok(mainActivity.includes('LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES'));
+  assert.ok(mainActivity.includes('LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS'));
   assert.ok(mainActivity.includes('View.LAYER_TYPE_HARDWARE'));
+
+  const stylesXml = readUtf8('android/app/src/main/res/values/styles.xml');
+  assert.ok(stylesXml.includes('android:windowBackground'), 'AppTheme.NoActionBar must set android:windowBackground (not android:background)');
+  const noActionBarBlock = stylesXml.match(/<style name="AppTheme\.NoActionBar"[\s\S]*?<\/style>/)?.[0] || '';
+  assert.equal(noActionBarBlock.includes('name="android:background"'), false, 'Do not set android:background on Activity theme (breaks dialogs/popups)');
+
+  const proguard = readUtf8('android/app/proguard-rules.pro');
+  assert.ok(proguard.includes('@android.webkit.JavascriptInterface'), 'proguard-rules.pro should preserve @JavascriptInterface methods');
+  assert.ok(proguard.includes('-keepattributes SourceFile,LineNumberTable'), 'proguard-rules.pro should preserve line numbers for crash reports');
 });
 
 check('Google Play Store assets (512x512 icon, 1024x500 feature graphic) and Adaptive Icons exist across all densities', () => {
@@ -156,8 +165,15 @@ check('Play Store metadata satisfies Google Play character limits and avoids com
   const fullMatch = meta.match(/## Full Description\n\n([\s\S]*?)\n---/);
   assert.ok(fullMatch && fullMatch[1].trim().length >= 200 && fullMatch[1].trim().length <= 4000);
 
-  const forbidden = /\b(Apple|App Store|TestFlight|iPhone|iPad|iOS)\b/i;
-  for (const f of ['store/play-store/play-store-metadata.md', 'store/play-store/privacy-policy.html']) {
+  const forbidden = /\b(Apple|App Store|TestFlight|iPhone|iPad|iOS|NSPrivacyTracking)\b/i;
+  for (const f of [
+    'src/App.tsx',
+    'src/GameScene.tsx',
+    'src/components/AboutPrivacyModal.tsx',
+    'android/app/src/main/AndroidManifest.xml',
+    'store/play-store/play-store-metadata.md',
+    'store/play-store/privacy-policy.html',
+  ]) {
     const m = readUtf8(f).match(forbidden);
     assert.equal(m, null, `Competing platform mention "${m?.[0]}" in ${f}`);
   }

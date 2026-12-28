@@ -80,6 +80,12 @@ await test('hideNativeSplashScreen and initNativeMobileExperience handle native 
         },
       };
     },
+    minimizeApp: async () => {
+      calls.push('minimizeApp');
+    },
+    exitApp: async () => {
+      calls.push('exitApp');
+    },
     share: async () => {
       calls.push('share');
     },
@@ -95,12 +101,13 @@ await test('hideNativeSplashScreen and initNativeMobileExperience handle native 
   assert.ok(calls.includes('splashHide'));
 
   const events: string[] = [];
+  let handleBack = true;
   const dispose = initNativeMobileExperience(
     {
       onAppActiveChange: (active) => events.push(`active:${active}`),
       onHardwareBackButton: () => {
-        events.push('back');
-        return true;
+        events.push(`back:${handleBack}`);
+        return handleBack;
       },
     },
     mockRuntime,
@@ -109,7 +116,12 @@ await test('hideNativeSplashScreen and initNativeMobileExperience handle native 
   appStateCb?.({ isActive: false });
   appStateCb?.({ isActive: true });
   backCb?.({ canGoBack: true });
-  assert.deepEqual(events, ['active:false', 'active:true', 'back']);
+  assert.equal(calls.includes('minimizeApp'), false, 'Handled back button must not minimize app');
+  handleBack = false;
+  backCb?.({ canGoBack: false });
+  await Promise.resolve();
+  assert.ok(calls.includes('minimizeApp'), 'Unhandled back button on Home screen must minimize app');
+  assert.deepEqual(events, ['active:false', 'active:true', 'back:true', 'back:false']);
 
   triggerHapticImpact('heavy', mockRuntime);
   triggerHapticNotification('success', mockRuntime);
@@ -191,14 +203,22 @@ await test('TestFlight automation validates config, bumps build numbers in locks
 
   const fakePbx = 'CURRENT_PROJECT_VERSION = 1;\nCURRENT_PROJECT_VERSION = 1;\n';
   const fakeBridge = "export const APP_BUILD = '1';\n";
-  const current = readCurrentBuildNumbers(fakePbx, fakeBridge);
+  const fakeGradle = '        versionCode 1\n        versionName "1.0.0"\n';
+  const current = readCurrentBuildNumbers(fakePbx, fakeBridge, fakeGradle);
   assert.equal(current.currentMax, 1);
+  assert.equal(current.androidBuild, 1);
   assert.equal(computeNextBuildNumber(1, {}), 2);
   assert.equal(computeNextBuildNumber(1, { noBump: true }), 1);
   assert.equal(computeNextBuildNumber(1, { explicitBuild: '7' }), 7);
 
-  const updated = updateBuildNumbersInStrings(fakePbx, fakeBridge, 4);
-  assert.equal(readCurrentBuildNumbers(updated.pbxprojContent, updated.iosBridgeContent).currentMax, 4);
+  const updated = updateBuildNumbersInStrings(fakePbx, fakeBridge, 4, fakeGradle);
+  const verified = readCurrentBuildNumbers(
+    updated.pbxprojContent,
+    updated.iosBridgeContent,
+    updated.androidGradleContent,
+  );
+  assert.equal(verified.currentMax, 4);
+  assert.equal(verified.androidBuild, 4);
 
   const basePlist = `<?xml version="1.0"?><plist version="1.0"><dict><key>teamID</key><string>REPLACE</string></dict></plist>`;
   const resolved = buildResolvedExportOptionsPlist(basePlist, { teamId: 'A1B2C3D4E5', destination: 'upload' });

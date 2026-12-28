@@ -156,7 +156,7 @@ export const AboutPrivacyModal: React.FC<AboutPrivacyModalProps> = ({
             <p className="mt-1.5 text-slate-700 font-medium">
               Tiered Tactics plays completely offline in Solo vs Bot and 2-Player Pass &amp; Play
               modes with no account required. The app includes zero ads, zero third-party analytics,
-              and zero cross-app tracking (<code>NSPrivacyTracking = false</code>).
+              and zero cross-app tracking.
             </p>
           </div>
 
@@ -191,7 +191,7 @@ export const AboutPrivacyModal: React.FC<AboutPrivacyModalProps> = ({
             <div className="min-w-0">
               <div className="font-black text-[#2C3E50]">Sound Effects</div>
               <div className="text-[11px] text-slate-500 font-medium">
-                Audio respects your device&apos;s hardware Silent switch and pauses in the background.
+                Audio respects your device&apos;s silent mode and pauses automatically in the background.
               </div>
             </div>
             <button

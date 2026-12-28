@@ -257,7 +257,7 @@ export function validateAscKeyFile(keyPath, options = {}) {
   return { ok: true, resolvedPath: resolved, error: null, modeWarning };
 }
 
-export function readCurrentBuildNumbers(pbxprojContent, mobileBridgeContent) {
+export function readCurrentBuildNumbers(pbxprojContent, mobileBridgeContent, androidGradleContent = null) {
   const pbxMatches = [...pbxprojContent.matchAll(/CURRENT_PROJECT_VERSION\s*=\s*([0-9]+);/g)].map(
     (m) => Number.parseInt(m[1], 10),
   );
@@ -274,12 +274,25 @@ export function readCurrentBuildNumbers(pbxprojContent, mobileBridgeContent) {
     throw new Error('Invalid APP_BUILD in src/native/mobileBridge.ts.');
   }
 
+  let androidBuild = null;
+  if (typeof androidGradleContent === 'string') {
+    const gradleMatch = androidGradleContent.match(/versionCode\s+([0-9]+)\b/);
+    if (!gradleMatch) {
+      throw new Error('Could not parse versionCode in android/app/build.gradle.');
+    }
+    androidBuild = Number.parseInt(gradleMatch[1], 10);
+    if (!Number.isFinite(androidBuild) || androidBuild < 1) {
+      throw new Error('Invalid versionCode in android/app/build.gradle.');
+    }
+  }
+
   const pbxMax = Math.max(...pbxMatches);
   return {
     pbxBuilds: pbxMatches,
     pbxMax,
     bridgeBuild,
-    currentMax: Math.max(pbxMax, bridgeBuild),
+    androidBuild,
+    currentMax: Math.max(pbxMax, bridgeBuild, androidBuild ?? 0),
   };
 }
 
@@ -303,7 +316,12 @@ export function computeNextBuildNumber(currentMax, options = {}) {
   return currentMax + 1;
 }
 
-export function updateBuildNumbersInStrings(pbxprojContent, mobileBridgeContent, nextBuild) {
+export function updateBuildNumbersInStrings(
+  pbxprojContent,
+  mobileBridgeContent,
+  nextBuild,
+  androidGradleContent = null,
+) {
   const buildStr = String(nextBuild);
   if (!/^[1-9]\d*$/.test(buildStr)) {
     throw new Error(`Invalid build number: ${buildStr}`);
@@ -317,13 +335,23 @@ export function updateBuildNumbersInStrings(pbxprojContent, mobileBridgeContent,
     /(export const APP_BUILD\s*=\s*['"])[0-9]+(['"])/,
     `$1${buildStr}$2`,
   );
+  const nextGradle =
+    typeof androidGradleContent === 'string'
+      ? androidGradleContent.replace(/(versionCode\s+)[0-9]+\b/, `$1${buildStr}`)
+      : null;
 
-  const verify = readCurrentBuildNumbers(nextPbx, nextBridge);
-  if (verify.bridgeBuild !== nextBuild || !verify.pbxBuilds.every((n) => n === nextBuild)) {
-    throw new Error('Failed to synchronize build number across project.pbxproj and mobileBridge.ts.');
+  const verify = readCurrentBuildNumbers(nextPbx, nextBridge, nextGradle);
+  if (
+    verify.bridgeBuild !== nextBuild ||
+    !verify.pbxBuilds.every((n) => n === nextBuild) ||
+    (nextGradle !== null && verify.androidBuild !== nextBuild)
+  ) {
+    throw new Error(
+      'Failed to synchronize build number across project.pbxproj, mobileBridge.ts, and android/app/build.gradle.',
+    );
   }
 
-  return { pbxprojContent: nextPbx, iosBridgeContent: nextBridge };
+  return { pbxprojContent: nextPbx, iosBridgeContent: nextBridge, androidGradleContent: nextGradle };
 }
 
 export function buildResolvedExportOptionsPlist(basePlistContent, { teamId, destination = 'upload' }) {
@@ -639,7 +667,7 @@ export function runTestFlightDeploy(opts) {
   const originalGradle = fs.existsSync(androidGradlePath)
     ? fs.readFileSync(androidGradlePath, 'utf8')
     : null;
-  const buildInfo = readCurrentBuildNumbers(originalPbx, originalBridge);
+  const buildInfo = readCurrentBuildNumbers(originalPbx, originalBridge, originalGradle);
   const nextBuild = computeNextBuildNumber(buildInfo.currentMax, {
     explicitBuild: opts.explicitBuild,
     noBump: opts.noBump,
@@ -747,15 +775,16 @@ export function runTestFlightDeploy(opts) {
 
     if (nextBuild !== buildInfo.currentMax) {
       console.log(`\n[Build #] Updating build number: ${buildInfo.currentMax} -> ${nextBuild}...`);
-      const updated = updateBuildNumbersInStrings(originalPbx, originalBridge, nextBuild);
+      const updated = updateBuildNumbersInStrings(
+        originalPbx,
+        originalBridge,
+        nextBuild,
+        originalGradle,
+      );
       fs.writeFileSync(pbxprojPath, updated.pbxprojContent, 'utf8');
       fs.writeFileSync(mobileBridgePath, updated.iosBridgeContent, 'utf8');
-      if (originalGradle !== null) {
-        const nextGradle = originalGradle.replace(
-          /(versionCode\s+)[0-9]+/,
-          `$1${nextBuild}`,
-        );
-        fs.writeFileSync(androidGradlePath, nextGradle, 'utf8');
+      if (updated.androidGradleContent !== null) {
+        fs.writeFileSync(androidGradlePath, updated.androidGradleContent, 'utf8');
       }
       bumpedFiles = true;
     }
@@ -872,9 +901,20 @@ export function runTestFlightDeploy(opts) {
       });
       appendSanitizedLog('xcodebuild -exportArchive', `${exportRes.stdout}\n${exportRes.stderr}`);
       if (!exportRes.ok) {
-        const tail = extractSanitizedTail(`${exportRes.stderr}\n${exportRes.stdout}`, sensitiveValues, 24);
+        const combined = `${exportRes.stderr}\n${exportRes.stdout}`;
+        const tail = extractSanitizedTail(combined, sensitiveValues, 24);
+        const missingAppRecord =
+          /App record with bundle identifier|No suitable application records were found/i.test(
+            combined,
+          );
+        const hint = missingAppRecord
+          ? '\n\nAction required (one-time manual step — Apple ASC API has no POST /v1/apps):\n' +
+            '  1. Open https://appstoreconnect.apple.com -> My Apps -> + -> New App\n' +
+            '  2. Select Platform: iOS, Name: Tiered Tactics, Bundle ID: com.tieredtactics.app, SKU: TIEREDTACTICS-IOS-001\n' +
+            '  3. Re-run: npm run testflight -- --no-bump'
+          : '';
         throw new Error(
-          `\`xcodebuild -exportArchive\` failed (exit ${exportRes.status}).\nLast sanitized lines:\n${tail}\nFull sanitized log: ios/build/testflight.log`,
+          `\`xcodebuild -exportArchive\` failed (exit ${exportRes.status}).\nLast sanitized lines:\n${tail}\nFull sanitized log: ios/build/testflight.log${hint}`,
         );
       }
 

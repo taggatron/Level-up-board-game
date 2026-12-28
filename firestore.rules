@@ -24,17 +24,19 @@ service cloud.firestore {
         && data.winner is string && data.winner.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
-        && data.playerNames is map;
+        && data.playerNames is map
+        && (!('deckKey' in data) || (data.deckKey is string && data.deckKey.size() <= 32));
     }
 
     match /users/{userId} {
       allow read: if isSignedIn();
-      allow write: if isSignedIn() 
+      allow create, update: if isSignedIn()
         && request.auth.uid == userId
         && incoming().keys().hasAll(['name', 'updatedAt'])
         && incoming().name is string
         && incoming().name.size() > 0
         && incoming().name.size() <= 50;
+      allow delete: if isSignedIn() && request.auth.uid == userId;
     }
 
     match /games/{gameId} {
@@ -98,12 +100,11 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isSignedIn() && (
-        request.auth.token.email == 'danieltagg@googlemai.com' ||
-        request.auth.token.email == 'danielptagg@gmail.com' ||
-        request.auth.token.email == 'danieltagg@googlemail.com' ||
-        request.auth.token.email == 'danielptagg@googlemail.com'
-      );
+      allow delete: if isSignedIn()
+        && existing().players is list
+        && existing().players.size() > 0
+        && existing().players[0] == request.auth.uid
+        && existing().status == 'waiting';
     }
   }
 }

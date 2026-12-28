@@ -8,6 +8,7 @@ import {
   pickTurnQuestion,
   QUESTION_DECKS,
   QUESTION_SETS,
+  resolveLocalTurn,
   resolveTurnAnswer,
   restartLocalGame,
   rollNextBonus,
@@ -173,6 +174,36 @@ test('rollNextBonus & awardBonusToPlayer never repeat the same bonus consecutive
   const earned = g.bonuses[g.players[0]];
   assert.equal(earned.length, 2);
   assert.notEqual(earned[0], earned[1]);
+});
+
+test('resolveLocalTurn awards tactical bonus cards in Pass & Play on climb while keeping solo turns clean', () => {
+  let pnp = createLocalGameState({
+    mode: 'pass_and_play',
+    player1Name: 'P1',
+    player2Name: 'P2',
+    deckKey: 'biology',
+    seedId: 'pnp-bonus',
+  });
+  pnp = resolveLocalTurn(pnp, 0, true, () => 0);
+  assert.equal(pnp.board[0], 1);
+  assert.equal(pnp.bonuses[pnp.players[0]].length, 1);
+
+  pnp = resolveLocalTurn(pnp, 1, false, () => 0);
+  assert.equal(pnp.bonuses[pnp.players[1]].length, 0);
+
+  pnp = resolveLocalTurn(pnp, 0, true, () => 0);
+  assert.equal(pnp.bonuses[pnp.players[0]].length, 2);
+  // Capped at 2 held bonuses
+  assert.notEqual(pnp.bonuses[pnp.players[0]][0], pnp.bonuses[pnp.players[0]][1]);
+
+  let solo = createLocalGameState({
+    mode: 'solo',
+    player1Name: 'Solo',
+    deckKey: 'biology',
+    seedId: 'solo-no-auto-bonus',
+  });
+  solo = resolveLocalTurn(solo, 0, true, () => 0);
+  assert.equal(solo.bonuses[solo.players[0]].length, 0);
 });
 
 test('restartLocalGame clears board, effects, slopes, extra steps, and winner', () => {
