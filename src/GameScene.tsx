@@ -1190,31 +1190,43 @@ export function GameScene({
         </div>
       )}
 
-      {/* Victory / Game Over Floating Overlay */}
+      {/* Victory / Game Over Bottom Dock (Keeps 3D Board, Summit Crown & Fireworks Unobstructed) */}
       {status === 'finished' && (
         <div
           id="victory-overlay"
-          className="safe-area-modal fixed inset-0 z-20 pointer-events-none flex items-end sm:items-center justify-center"
+          className="safe-area-modal fixed inset-0 z-20 pointer-events-none flex items-end justify-center"
         >
-          <div className="pointer-events-auto bg-[#FFF9F2] border-4 border-[#2C3E50] rounded-3xl p-5 sm:p-6 shadow-[8px_8px_0_#2C3E50] max-w-sm w-full text-center">
-            <div className="inline-block bg-[#FFE66D] border-2 border-[#2C3E50] rounded-full px-3 py-1 text-[11px] font-black uppercase tracking-widest text-[#2C3E50] mb-2">
-              Match Complete
+          <div
+            className={`pointer-events-auto mb-12 sm:mb-0 w-full max-w-xs sm:max-w-[min(36rem,calc(100vw-9.5rem))] rounded-2xl sm:rounded-3xl border-3 sm:border-4 px-4 py-3 sm:px-5 sm:py-3.5 backdrop-blur-md flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-5 text-center sm:text-left transition-colors ${
+              isLightTheme
+                ? 'bg-[#FFF9F2]/94 border-[#2C3E50] text-[#2C3E50] shadow-[6px_6px_0_#2C3E50]'
+                : 'bg-[#101826]/88 border-[#FFE66D]/75 text-white shadow-[0_12px_36px_rgba(0,0,0,0.48),0_0_24px_rgba(255,230,109,0.2)]'
+            }`}
+          >
+            <div className="min-w-0 flex flex-col items-center sm:items-start gap-0.5">
+              <div className="inline-block bg-[#FFE66D] border-2 border-[#2C3E50] rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase tracking-widest text-[#2C3E50]">
+                Match Complete
+              </div>
+              <h3 className="font-display text-xl sm:text-2xl font-bold leading-tight truncate max-w-full">
+                {isPassAndPlay
+                  ? `${winnerName || 'Winner'} Wins!`
+                  : didIWin
+                    ? 'Victory!'
+                    : 'Game Over'}
+              </h3>
+              <p
+                className={`text-[11px] sm:text-xs font-semibold leading-snug ${
+                  isLightTheme ? 'text-slate-600' : 'text-slate-300'
+                }`}
+              >
+                {isPassAndPlay
+                  ? 'Reached the top of the 3D stepped podium!'
+                  : didIWin
+                    ? 'You climbed to the summit first!'
+                    : `${winnerName || 'Your opponent'} reached the summit first.`}
+              </p>
             </div>
-            <h3 className="font-display text-2xl sm:text-3xl font-bold text-[#2C3E50] mb-1">
-              {isPassAndPlay
-                ? `${winnerName || 'Winner'} Wins!`
-                : didIWin
-                  ? 'Victory!'
-                  : 'Game Over'}
-            </h3>
-            <p className="text-xs sm:text-sm font-semibold text-slate-600 mb-4">
-              {isPassAndPlay
-                ? 'Reached the top of the 3D stepped podium!'
-                : didIWin
-                  ? 'You climbed to the summit first!'
-                  : `${winnerName || 'Your opponent'} reached the summit first.`}
-            </p>
-            <div className="flex flex-col sm:flex-row gap-2.5">
+            <div className="flex flex-row sm:flex-col lg:flex-row gap-2 shrink-0 justify-center">
               {canRestart && onRestart && (
                 <button
                   id="btn-play-again"
@@ -1223,9 +1235,9 @@ export function GameScene({
                     triggerHapticImpact('medium');
                     onRestart();
                   }}
-                  className="flex-1 bg-[#4ECDC4] hover:bg-[#3BA9A2] text-white border-2 border-[#2C3E50] font-black py-2.5 px-4 rounded-xl shadow-[3px_3px_0_#2C3E50] active:shadow-none active:translate-y-0.5 text-xs uppercase tracking-wider inline-flex items-center justify-center gap-1.5"
+                  className="flex-1 sm:flex-initial bg-[#4ECDC4] hover:bg-[#3BA9A2] text-white border-2 border-[#2C3E50] font-black py-2 px-3.5 rounded-xl shadow-[3px_3px_0_#2C3E50] active:shadow-none active:translate-y-0.5 text-[11px] uppercase tracking-wider inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
-                  <RotateCcw className="w-4 h-4" />
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                   <span>Play Again</span>
                 </button>
               )}
@@ -1234,9 +1246,9 @@ export function GameScene({
                   id="btn-victory-menu"
                   type="button"
                   onClick={onLeave}
-                  className="flex-1 bg-white hover:bg-slate-100 text-[#2C3E50] border-2 border-[#2C3E50] font-black py-2.5 px-4 rounded-xl shadow-[3px_3px_0_#2C3E50] active:shadow-none active:translate-y-0.5 text-xs uppercase tracking-wider inline-flex items-center justify-center gap-1.5"
+                  className="flex-1 sm:flex-initial bg-white hover:bg-slate-100 text-[#2C3E50] border-2 border-[#2C3E50] font-black py-2 px-3.5 rounded-xl shadow-[3px_3px_0_#2C3E50] active:shadow-none active:translate-y-0.5 text-[11px] uppercase tracking-wider inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
-                  <Home className="w-4 h-4" />
+                  <Home className="w-3.5 h-3.5 shrink-0" />
                   <span>Main Menu</span>
                 </button>
               )}
@@ -1280,16 +1292,16 @@ function getSlideChuteTexture(boardTheme: BoardThemeId): THREE.CanvasTexture {
   if (ctx) {
     const baseTop =
       boardTheme === 'obsidian_glass'
-        ? '#E11D48'
-        : boardTheme === 'toybox_bright'
-          ? '#FF7676'
-          : '#D9514E';
-    const baseBot =
-      boardTheme === 'obsidian_glass'
         ? '#9F1239'
         : boardTheme === 'toybox_bright'
-          ? '#F05A5A'
-          : '#C6403E';
+          ? '#D9434F'
+          : '#A83232';
+    const baseBot =
+      boardTheme === 'obsidian_glass'
+        ? '#680D2B'
+        : boardTheme === 'toybox_bright'
+          ? '#B8323E'
+          : '#842424';
 
     const grad = ctx.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0, baseTop);
@@ -1361,20 +1373,20 @@ function getDustPuffTexture(): THREE.CanvasTexture {
   if (ctx) {
     ctx.clearRect(0, 0, size, size);
     const lobes = [
-      { x: 128, y: 128, r: 96, a: 0.52 },
-      { x: 102, y: 112, r: 68, a: 0.42 },
-      { x: 158, y: 118, r: 64, a: 0.4 },
-      { x: 118, y: 152, r: 64, a: 0.36 },
-      { x: 152, y: 148, r: 58, a: 0.34 },
-      { x: 126, y: 96, r: 54, a: 0.32 },
-      { x: 90, y: 138, r: 48, a: 0.26 },
-      { x: 168, y: 136, r: 44, a: 0.24 },
+      { x: 128, y: 128, r: 98, a: 0.78 },
+      { x: 100, y: 112, r: 72, a: 0.64 },
+      { x: 158, y: 118, r: 68, a: 0.6 },
+      { x: 118, y: 152, r: 68, a: 0.56 },
+      { x: 152, y: 148, r: 62, a: 0.52 },
+      { x: 126, y: 94, r: 58, a: 0.48 },
+      { x: 86, y: 138, r: 52, a: 0.4 },
+      { x: 170, y: 136, r: 48, a: 0.36 },
     ];
     for (const lobe of lobes) {
       const g = ctx.createRadialGradient(lobe.x, lobe.y, 4, lobe.x, lobe.y, lobe.r);
       g.addColorStop(0.0, `rgba(255, 255, 255, ${lobe.a})`);
-      g.addColorStop(0.42, `rgba(255, 255, 255, ${lobe.a * 0.58})`);
-      g.addColorStop(0.76, `rgba(255, 255, 255, ${lobe.a * 0.16})`);
+      g.addColorStop(0.45, `rgba(255, 255, 255, ${lobe.a * 0.64})`);
+      g.addColorStop(0.78, `rgba(255, 255, 255, ${lobe.a * 0.2})`);
       g.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -1538,22 +1550,22 @@ function LaneSlideRamp({
             <meshPhysicalMaterial
               key="slide-body-obsidian"
               ref={chuteMatRef}
-              color="#E11D48"
+              color="#9F1239"
               transparent
-              opacity={0.82}
+              opacity={0.86}
               depthWrite
               roughness={0.14}
               metalness={0.1}
               clearcoat={1.0}
               clearcoatRoughness={0.08}
-              emissive="#E11D48"
-              emissiveIntensity={0.24}
+              emissive="#BE123C"
+              emissiveIntensity={0.22}
             />
           ) : (
             <meshPhysicalMaterial
               key={`slide-body-${boardTheme}`}
               ref={chuteMatRef}
-              color={isToybox ? '#FF6B6B' : '#D9514E'}
+              color={isToybox ? '#D9434F' : '#A83232'}
               transparent={false}
               opacity={1}
               roughness={isToybox ? 0.34 : 0.28}
@@ -2902,14 +2914,14 @@ function Board({
   );
 }
 
-const MAX_DUST_PUFFS = 110;
+const MAX_DUST_PUFFS = 160;
 const MAX_SLIDE_SPARKS = 32;
 
 const DUST_PALETTES: Record<BoardThemeId, readonly string[]> = {
-  sunlit_wood: ['#EFE6D8', '#E0D3BF', '#CEC0A8', '#F6F0E4'],
-  classic_wood: ['#EFE6D8', '#E0D3BF', '#CEC0A8', '#F6F0E4'],
-  toybox_bright: ['#F8F4EC', '#E5EFEF', '#D8E5E4', '#FFFFFF'],
-  obsidian_glass: ['#CBD5E1', '#A5F3FC', '#94A3B8', '#E2E8F0'],
+  sunlit_wood: ['#F7F0E4', '#EFE4D2', '#E3D5BD', '#FFFDF8'],
+  classic_wood: ['#F7F0E4', '#EFE4D2', '#E3D5BD', '#FFFDF8'],
+  toybox_bright: ['#FFFFFF', '#F3F7F6', '#E5EFEF', '#FAF6EE'],
+  obsidian_glass: ['#E2E8F0', '#BAE6FD', '#F1F5F9', '#CBD5E1'],
 };
 
 interface DustPuff {
@@ -3221,24 +3233,24 @@ function Piece({
 
             // Framerate-independent billowing dust wake trailing behind the counter's rear edge
             const speedNorm = tSlide;
-            anim.current.dustCarry += (22 + 52 * speedNorm) * dt;
+            anim.current.dustCarry += (34 + 68 * speedNorm) * dt;
             while (anim.current.dustCarry >= 1) {
               anim.current.dustCarry -= 1;
               const side = Math.random() > 0.5 ? 1 : -1;
-              const lateral = side * (0.04 + Math.random() * 0.16);
-              const trailZ = currZ - 0.14 - Math.random() * 0.08;
-              const trailY = getSlideTopY(trailZ) + 0.025 + Math.random() * 0.035;
+              const lateral = side * (0.06 + Math.random() * 0.16);
+              const trailZ = currZ - 0.13 - Math.random() * 0.1;
+              const trailY = getSlideTopY(trailZ) + 0.045 + Math.random() * 0.05;
               spawnDustPuff(
                 currX + lateral,
                 trailY,
                 trailZ,
-                side * (0.12 + Math.random() * 0.28) + (Math.random() - 0.5) * 0.14,
-                0.24 + Math.random() * 0.42 * (0.55 + speedNorm),
-                -(0.35 + Math.random() * 0.85 * (0.4 + speedNorm)),
-                0.085 + Math.random() * 0.045,
-                0.32 + Math.random() * 0.18 * (0.7 + speedNorm * 0.5),
-                0.68 + Math.random() * 0.34,
-                0.42 + Math.random() * 0.22,
+                side * (0.16 + Math.random() * 0.34) + (Math.random() - 0.5) * 0.16,
+                0.34 + Math.random() * 0.52 * (0.6 + speedNorm),
+                -(0.42 + Math.random() * 0.92 * (0.45 + speedNorm)),
+                0.13 + Math.random() * 0.06,
+                0.52 + Math.random() * 0.22 * (0.75 + speedNorm * 0.5),
+                0.88 + Math.random() * 0.42,
+                0.62 + Math.random() * 0.24,
               );
             }
           } else if (elapsed < tSkidEnd) {
@@ -3246,20 +3258,20 @@ function Piece({
             const lipY = getSlideTopY(SLIDE_EXIT_Z);
             if (!anim.current.exitBurstDone) {
               anim.current.exitBurstDone = true;
-              for (let k = 0; k < 10; k++) {
-                const spreadAngle = (k / 10) * Math.PI * 2 + Math.random() * 0.4;
-                const spd = 0.25 + Math.random() * 0.55;
+              for (let k = 0; k < 14; k++) {
+                const spreadAngle = (k / 14) * Math.PI * 2 + Math.random() * 0.4;
+                const spd = 0.28 + Math.random() * 0.62;
                 spawnDustPuff(
-                  startPos.x + Math.cos(spreadAngle) * 0.1,
-                  lipY + 0.03 + Math.random() * 0.04,
-                  SLIDE_EXIT_Z - 0.05 + Math.sin(spreadAngle) * 0.08,
+                  startPos.x + Math.cos(spreadAngle) * 0.12,
+                  lipY + 0.05 + Math.random() * 0.05,
+                  SLIDE_EXIT_Z - 0.05 + Math.sin(spreadAngle) * 0.1,
                   Math.cos(spreadAngle) * spd,
-                  0.22 + Math.random() * 0.34,
-                  Math.sin(spreadAngle) * spd * 0.65 - 0.2,
-                  0.1 + Math.random() * 0.05,
-                  0.38 + Math.random() * 0.18,
-                  0.72 + Math.random() * 0.32,
-                  0.46 + Math.random() * 0.18,
+                  0.28 + Math.random() * 0.42,
+                  Math.sin(spreadAngle) * spd * 0.65 - 0.22,
+                  0.14 + Math.random() * 0.06,
+                  0.54 + Math.random() * 0.24,
+                  0.88 + Math.random() * 0.38,
+                  0.66 + Math.random() * 0.2,
                 );
               }
             }
