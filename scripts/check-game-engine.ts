@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { activate, climbAfterSuccess, freshClimb, ISLANDS, SUMMIT } from '../src/science/ascent.ts';
 import {
   ALL_BONUSES,
   applyBonusEffect,
@@ -275,6 +276,50 @@ test('Board rewards unlock toybox_bright at 100 pts and obsidian_glass at 200 pt
     'obsidian_glass',
   );
   assert.equal(getNextLockedBoard(200), null);
+});
+
+test('Science Ascent unlocks powers after one answer and caps progress at the summit', () => {
+  for (const id of ISLANDS) {
+    const initial = freshClimb();
+    assert.equal(activate(initial), initial);
+    let climb = initial;
+    for (let i = 1; i <= SUMMIT; i++) {
+      climb = climbAfterSuccess(id, climb);
+      assert.equal(climb.level, i);
+    }
+    assert.equal(activate(climb), climb);
+    assert.equal(climbAfterSuccess(id, climb), climb);
+    assert.equal(climb.summits, 1);
+    const replay = freshClimb(climb);
+    assert.equal(replay.cursor, SUMMIT);
+    assert.equal(replay.level, 0);
+    assert.equal(replay.summits, 1);
+  }
+});
+
+test('Set on Fire survives misses and advances two levels per answer without skipping puzzles', () => {
+  let climb = activate(climbAfterSuccess('chemistry', freshClimb()));
+  for (const level of [3, 5, 7]) {
+    const next = climbAfterSuccess('chemistry', { ...climb, missed: true });
+    assert.equal(next.level, level);
+    assert.equal(next.cursor, climb.cursor + 1);
+    assert.equal(next.power, 'active');
+    climb = next;
+  }
+});
+
+test('Slingshot fires once, Cell Division charges and Perfect Reflection requires a first hit', () => {
+  const start = activate(climbAfterSuccess('physics', freshClimb()));
+  const spent = climbAfterSuccess('physics', start);
+  assert.equal(spent.level, 4);
+  assert.equal(activate(spent).power, 'spent');
+  assert.equal(climbAfterSuccess('physics', spent).level, 5);
+  const charge = climbAfterSuccess('biology', start);
+  assert.equal(charge.level, 2);
+  assert.equal(climbAfterSuccess('biology', charge).level, 4);
+  const retry = climbAfterSuccess('optics', { ...start, missed: true });
+  assert.equal(retry.level, 2);
+  assert.equal(climbAfterSuccess('optics', retry).level, 4);
 });
 
 console.log(`\nGame engine unit tests: ${passed} passed, 0 failed.`);

@@ -296,6 +296,51 @@ try {
     }
   });
 
+  await check('Science Ascent touch controls, feedback, Fire power and offline resume', async () => {
+    const context = await createMobileContext(
+      {width: 390, height: 844}, {top: 47, right: 0, bottom: 34, left: 0}, IPHONE_UA,
+    );
+    const page = await context.newPage();
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    const state = () => page.evaluate(() => JSON.parse(window.render_game_to_text()));
+    const tap = selector => page.locator(selector).first().tap();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.name));
+    page.on('request', r => {
+      if (/^https?:/.test(r.url()) && !r.url().startsWith(baseUrl + '/')) errors.push('external request');
+    });
+    await page.goto(baseUrl);
+    await tap('#btn-science-ascent');
+    await tap('#sa-mode-practice');
+    for (const id of ['physics', 'biology', 'optics']) {
+      await tap('#island-' + id);
+      await page.locator('.sa-art').evaluate(image => image.decode());
+      await tap('.sa-hint');
+      await page.locator('.sa-hint-copy').waitFor();
+      await tap('.sa-header button');
+    }
+    await tap('#island-chemistry');
+    await tap('.chem-jar');
+    await page.locator('.sa-feedback').waitFor();
+    assert.equal((await state()).level, 0);
+    await page.locator('.chem-jar').nth(1).tap();
+    await tap('.sa-power:enabled');
+    await tap('.sa-next');
+    await tap('.chem-control');
+    await page.locator('.sa-next').waitFor();
+    assert.equal((await state()).level, 3);
+    await page.reload();
+    await tap('#btn-science-ascent');
+    await tap('#sa-mode-practice');
+    await tap('#island-chemistry');
+    await page.locator('.sa-power[data-active="true"]').waitFor();
+    const resumed = await state();
+    assert.equal(resumed.level, 3);
+    assert.equal(resumed.index, 2);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   console.log(`\nMobile UI verification: ${passed} passed, 0 failed.`);
 } finally {
   if (browser) await browser.close().catch(() => {});

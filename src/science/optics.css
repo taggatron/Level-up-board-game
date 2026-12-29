@@ -1,0 +1,59 @@
+.sa-optics-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.sa-optics-grip {
+  position: absolute;
+  left: 13%;
+  top: 29%;
+  width: 19%;
+  height: 33%;
+  touch-action: none;
+  cursor: grab;
+}
+.sa-optics-grip:active {
+  cursor: grabbing;
+}
+.sa-optics-controls {
+  display: grid;
+  gap: 10px;
+}
+.sa-optics-angle {
+  display: grid;
+  grid-template-columns: 46px 1fr 46px;
+  align-items: center;
+  gap: 12px;
+}
+.sa-optics-angle .sa-btn {
+  height: 46px;
+  min-width: 0;
+  padding: 0;
+}
+.sa-optics-angle input {
+  cursor: pointer;
+  margin: 0;
+  min-width: 0;
+  width: 100%;
+  height: 44px;
+  accent-color: var(--gold);
+  touch-action: pan-y;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sa-optics-bridge {
+    animation: sa-optics-span .5s .08s ease-out both;
+  }
+  .sa-optics-light {
+    animation: sa-optics-illuminate 2s ease-in-out infinite;
+  }
+}
+@keyframes sa-optics-span {
+  from { transform: scaleX(0) }
+  to { transform: scaleX(1) }
+}
+@keyframes sa-optics-illuminate {
+  0%, 100% { opacity: 1 }
+  50% { opacity: .7 }
+}

@@ -1,0 +1,316 @@
+.sa-root {
+  --gold: #ffda69;
+  --aqua: #73e6dd;
+  --cream: #fff9e9;
+  --glass: #071d2cda;
+  --edge: #a6d8df45;
+  --display: var(--tt-font-display);
+  height: 100vh; height: 100dvh;
+  background: #051923 url(./art/sky.webp) center / cover;
+  color: var(--cream); overflow-y: auto; overflow-x: hidden; overscroll-behavior: none;
+  display: flex; flex-direction: column;
+  padding: var(--safe-top-pad) max(var(--safe-right-pad),2.5vw) var(--safe-bottom-pad) max(var(--safe-left-pad),2.5vw);
+}
+.sa-root button { touch-action: manipulation }
+.sa-root :is(button,input):focus-visible { outline: 3px solid var(--gold); outline-offset: 3px }
+.sa-root :is(h1,h2,main):focus { outline: none }
+.sa-header, .sa-tools, .sa-score, .sa-icon, .sa-summits, .sa-label, .sa-btn, .sa-hint,
+.sa-island-level, .sa-power, .sa-power b {
+  display: flex; justify-content: center; align-items: center; gap: .5rem;
+}
+.sa-header {
+  flex-shrink: 0; justify-content: flex-start; margin: 0 auto;
+  width: min(100%,1550px); min-height: 55px; gap: 15px;
+}
+.sa-tools { margin-left: auto }
+.sa-label { font-size: clamp(.66rem,1vw,.78rem); font-weight: 800; text-transform: uppercase; letter-spacing: .14em; color: var(--aqua) }
+.sa-location h1 { font: 640 clamp(1.3rem,2.3vw,1.9rem)/1.13 var(--display) }
+.sa-location .sa-label { justify-content: flex-start }
+.sa-icon, .sa-score {
+  height: 44px; width: 44px; border-radius: 50%;
+  background: #071924ad; border: 1px solid var(--edge); color: var(--cream);
+}
+.sa-icon:active { background: #2d4f61 }
+.sa-score {
+  width: auto; min-width: 76px; border-radius: 24px; padding: 0 15px;
+  color: var(--gold); font: 600 1.06rem var(--display);
+}
+.sa-reward {
+  margin-top: .4em; color: var(--gold); font: 600 .98rem var(--display);
+}
+.sa-atlas {
+  width: min(100%,1510px); display: flex; flex-direction: column;
+  align-items: center; justify-content: center; flex: 1 0 auto;
+  gap: clamp(22px,6vh,80px); margin: 0 auto; padding: 2vh 0 4vh;
+}
+.sa-title { text-align: center; text-shadow: 0 5px 25px #04151a; text-wrap: balance }
+.sa-title h1 { font: 650 clamp(2.6rem,6.7vw,6.8rem)/1 var(--display); letter-spacing: -.045em }
+.sa-title em { color: var(--gold); font-style: normal }
+.sa-title p { font-size: clamp(.88rem,1.5vw,1.17rem); font-weight: 600; margin-top: 13px; color: #dcf4f6 }
+.sa-islands { width: 100%; display: grid; grid-template-columns: repeat(4,1fr); align-items: end; gap: 1vw }
+.sa-island {
+  position: relative; display: flex; flex-direction: column; align-items: center;
+  color: var(--cream); border-radius: 25%; padding: 0;
+}
+.sa-island .sa-sprite {
+  width: min(100%,39vh); flex: none; animation: sa-float 5s ease-in-out infinite;
+  transition: scale .28s ease;
+}
+.sa-island:nth-child(2) .sa-sprite { animation-delay: -3.3s }
+.sa-island:nth-child(3) .sa-sprite { animation-delay: -2s }
+.sa-island:nth-child(4) .sa-sprite { animation-delay: -4.1s }
+.sa-island:nth-child(even) { transform: translateY(-5%) }
+.sa-island-name {
+  position: relative; margin-top: -8%; padding: .75em 1.15em .8em; min-width: 82%;
+  display: grid; justify-items: center; background: linear-gradient(170deg,#12313ce8,#04121df5);
+  border: 1px solid #83ddda70; border-radius: 20px; box-shadow: 0 8px 20px #020a1759;
+}
+.sa-island-name strong { margin: .2em 0 .3em; font: 625 clamp(1.1rem,2.2vw,2rem)/1.1 var(--display) }
+.sa-island-level { font: 550 clamp(.86rem,1.2vw,1rem) var(--display); color: var(--gold); gap: 5px }
+.sa-summits { font: 580 1.06rem var(--display); color: var(--gold); text-shadow: 0 1px 6px #030e1a }
+.sa-star { color: var(--gold); position: absolute; top: 3%; right: 8%; filter: drop-shadow(0 0 7px #ffb326ac) }
+@keyframes sa-float { 0%,100% {transform: translateY(0)} 50% {transform: translateY(-4%)} }
+@media(hover:hover) {
+  .sa-island:hover .sa-sprite, .sa-island:focus-visible .sa-sprite { scale: 1.07 }
+  .sa-island:hover .sa-island-name, .sa-icon:hover { border-color: var(--gold) }
+  .sa-btn:hover:not(:disabled), .sa-power:hover:enabled { filter: brightness(1.15) }
+}
+
+.sa-stage {
+  display: grid; flex: 1 0 auto; gap: clamp(16px,2.3vw,46px); width: min(100%,1550px);
+  grid-template-columns: minmax(0,1fr) clamp(305px,28vw,405px); margin: 0 auto;
+  align-items: center; align-content: center; padding: 1.25rem 0;
+}
+.sa-window { width: 100%; max-width: max(420px,calc((100dvh - 195px) * 1.777)); justify-self: center }
+.sa-scene {
+  position: relative; width: 100%; aspect-ratio: 1672/941; overflow: hidden; container-type: inline-size;
+  isolation: isolate; border-radius: clamp(15px,1.7vw,28px); box-shadow: 0 20px 55px #0004, 0 0 0 1px var(--edge);
+  background: #0a212b;
+}
+.sa-art { width: 100%; height: 100%; display: block; pointer-events: none }
+.sa-console {
+  display: flex; flex-direction: column; gap: clamp(12px,2vh,23px);
+  padding: clamp(16px,1.7vw,27px); min-width: 0;
+  background: linear-gradient(135deg,#102f3df5,#04131ef5);
+  border: 1px solid var(--edge); border-radius: 25px;
+  box-shadow: 0 12px 45px #0003;
+}
+.sa-prompt {
+  font: 555 clamp(1.21rem,1.65vw,1.66rem)/1.27 var(--display);
+  letter-spacing: -.012em; text-wrap: pretty;
+}
+.sa-success { justify-content: flex-start; color: var(--gold); gap: .3em; margin-bottom: .45rem }
+.sa-feedback,.sa-explanation,.sa-hint-copy { margin-top: .55rem; color: #cfe5e7; font-size: .94rem; line-height: 1.5; font-weight: 550 }
+.sa-feedback { color: #ffd7a4 }
+.sa-hint-copy { margin-top: -6px; color: var(--aqua) }
+.sa-btn {
+  border-radius: 14px; border: 1px solid #7bb7c366; background: linear-gradient(#224454,#122d3b);
+  color: var(--cream); font: 580 1.08rem/1.24 var(--display); min-height: 46px; padding: 8px 12px;
+  box-shadow: inset 0 1px #fff1, 0 3px #010c15;
+}
+.sa-btn.sa-primary {
+  background: linear-gradient(#ffe889,#ffcb49); color: #2e220b; border-color: #ffe399;
+  font-weight: 650; box-shadow: inset 0 1px #fff8, 0 3px #ac671c;
+}
+.sa-btn:disabled { opacity: .58; cursor: default }
+.sa-btn:active:enabled, .sa-power:active:enabled { transform: translateY(2px); box-shadow: none }
+.sa-hint { font: 600 .96rem var(--display); color: var(--aqua); min-height: 44px; margin: -7px 0 }
+.sa-power {
+  font-size: .95rem; text-align: left; padding: 10px 12px; width: 100%; gap: .65em;
+  border: 1px solid #ffc458a6; border-radius: 15px; color: var(--gold); background: #b0661a24;
+}
+.sa-power > svg { flex: none }
+.sa-power span { flex: 1 }
+.sa-power strong { display: block; font: 610 1rem/1.15 var(--display); }
+.sa-power small { display: block; margin-top: 3px; font-size: .76rem; line-height: 1.4; color: #e2eff2; font-weight: 550 }
+.sa-power b { font: 600 .82rem var(--display) }
+.sa-power:enabled b { background: var(--gold); color: #34220d; border-radius: 12px; padding: .48rem .6rem }
+.sa-power:disabled { color: #a4c3cf; border-color: var(--edge); background: #8fcee009; cursor: default }
+.sa-power[data-active=true] { color: var(--aqua); border-color: #43b8bba6; background: #15858422 }
+[data-flame=true] .sa-power { color: #ffbc5e; background: #c14b1b30; border-color: #f5743480 }
+
+/* The route is made of separate translucent steps. The marker travels to the new
+   step while the scene underneath stays mounted for the result. */
+.sa-steps {
+  display: flex; position: relative; align-items: end; gap: 2%;
+  width: min(88%,620px); margin: 12px auto 8px; height: 74px;
+}
+.sa-tread {
+  flex: 1; position: relative; border-radius: 6px; height: 33%; color: #d4f5ff;
+  display: grid; place-items: center; font: 600 .9rem var(--display);
+  background: linear-gradient(#276173,#133640); border: 1px solid #77dedd85;
+  box-shadow: inset 0 3px #92ebed45,0 4px #0b2933,0 5px #488189,0 9px 15px #00121e88;
+}
+.sa-tread[data-state=done] { background: linear-gradient(#138c94,#175863) }
+.sa-tread[data-state=here] {
+  color: #ffe599; border-color: var(--gold); box-shadow: inset 0 3px #ffdf8c4d,0 3px #a97832,0 0 18px #ffb34172;
+}
+.sa-traveller {
+  width: clamp(24px,7%,37px); aspect-ratio: 1.35; transform: translateX(-50%); position: absolute;
+  transition: left .55s ease-in-out, bottom .55s ease-in-out; pointer-events: none;
+}
+.sa-traveller > span { display: block; height: 100% }
+.sa-jump { animation: sa-leap .55s ease-in-out }
+@keyframes sa-leap { 50% { transform: translateY(-90%) rotate(-16deg) } }
+.sa-token {
+  position: absolute; display: block; width: 7%; aspect-ratio: 1.35;
+  transform: translate(-50%,-50%); pointer-events: none;
+  background: linear-gradient(95deg,#b6670d,#ffd450 9%,#e49312 76%,#ad5a09);
+  border-radius: 15%; box-shadow: 0 3px 6px #3c21075c,0 0 14px #ffd4327a;
+}
+.sa-token > i {
+  position: absolute; inset: -2% 1% 25%; border-radius: 14%; transform: perspective(75px) rotateX(19deg);
+  background: linear-gradient(155deg,#fffb94,#ffce16 65%,#ffdb3a);
+  box-shadow: inset 0 0 0 1px #fff5ae; z-index: 1;
+}
+.sa-token > i:before {
+  content: ''; position: absolute; inset: 26%; background: linear-gradient(#b76e08,#ffcd16 47%,#ffd117);
+  border-radius: 9%; box-shadow: 0 1px #fffbc0, inset 1px 0 #c97b15;
+}
+.sa-fire { display: none }
+[data-flame=true] .sa-fire { display: block; position: absolute; inset: -95% 7% 15%; filter: drop-shadow(0 -2px 6px #fc4400) }
+.sa-fire b { position: absolute; inset: 5% 20% 0; border-radius: 95% 0 70% 35%; transform: rotate(-25deg);
+  background: linear-gradient(150deg,#ff5619 25%,#ffb200 55%,#fff691 80%); animation: sa-lick .52s ease-in-out infinite alternate;
+}
+.sa-fire b:first-child { inset: 32% 57% 0 0; animation-delay: -.22s }
+.sa-fire b:last-child { inset: 26% 0 0 58%; animation-delay: -.4s }
+@keyframes sa-lick { to { transform: rotate(4deg) scaleY(.76) } }
+[data-power=physics] .sa-token::before,
+[data-power=biology] .sa-token::before,
+[data-power=optics] .sa-token::before {
+  content: ''; position: absolute; inset: -48% -29%; border-radius: 50%; pointer-events: none;
+  border: 2px solid #97ffbb; box-shadow: inset 0 0 6px #60ffb3, 0 0 12px #43d198;
+  animation: sa-orbit 2.4s ease-in-out infinite alternate;
+}
+[data-power=physics] .sa-token::before {
+  border-color: #fff5bb; box-shadow: inset 0 0 6px #ffb650, 0 0 12px #ff9430;
+}
+[data-power=optics] .sa-token::before {
+  border-color: #aaf4ff; box-shadow: inset 0 0 6px #6bbcff, 0 0 12px #77cbff;
+}
+@keyframes sa-orbit { from { transform: scale(.88); opacity: .5 } to { transform: scale(1.08); opacity: .95 } }
+
+@media (max-width: 890px) and (orientation: portrait), (max-width: 550px) {
+  .sa-stage { grid-template-columns: minmax(0,1fr); gap: 10px; width: min(100%,670px); padding: 14px 0; align-content: center }
+  .sa-window { max-width: 100% }
+  .sa-console { padding: 15px; gap: 12px; border-radius: 18px }
+  .sa-prompt { font-size: clamp(1.14rem,4.9vw,1.47rem) }
+  .sa-steps { height: 57px; margin: 6px auto 4px }
+  .sa-tread { font-size: .76rem }
+  .sa-atlas { gap: 3vh; padding: 2vh 0 }
+  .sa-islands { grid-template-columns: repeat(2,1fr); width: min(100%,630px); row-gap: 2vh; column-gap: 2vw }
+  .sa-island .sa-sprite { width: min(100%,22vh) }
+  .sa-island-name { min-width: 94%; padding: 9px; border-radius: 16px }
+  .sa-island-name strong { font-size: clamp(1.02rem,4.8vw,1.5rem) }
+  .sa-island:nth-child(even) { transform: none }
+  .sa-title h1 { font-size: clamp(2.3rem,9.6vw,4rem) }
+  .sa-title p { margin-top: 8px; }
+}
+@media (max-width: 550px) {
+  .sa-header { gap: 9px; min-height: 46px }
+  .sa-tools { gap: 4px }
+  .sa-score { font-size: .9rem; padding: 0 9px; min-width: 0; gap: 4px }
+  .sa-full { display: none }
+  .sa-location .sa-label { font-size: .58rem; letter-spacing: .08em }
+  .sa-location h1 { font-size: 1.17rem }
+  .sa-mode { font-size: .62rem; letter-spacing: .1em }
+  .sa-power { padding: 8px 10px }
+}
+@media (max-width: 385px) {
+  .sa-location + .sa-tools .sa-score { display: none }
+  .sa-console { gap: 10px; padding: 12px }
+  .sa-island-name strong { font-size: 1rem }
+  .sa-stage { padding-top: 8px }
+}
+@media (min-width:551px) and (max-height:625px) and (orientation:landscape) {
+  .sa-header { min-height: 44px; gap: 9px }
+  .sa-location h1 { font-size: 1.24rem }
+  .sa-stage { grid-template-columns: minmax(0,1fr) clamp(268px,36vw,358px); gap: 12px; padding: 8px 0; align-items: start }
+  .sa-window { position: sticky; top: 0; max-width: max(280px,calc((100dvh - 143px - var(--safe-top-pad) - var(--safe-bottom-pad)) * 1.777)); align-self: start }
+  .sa-console { padding: 10px 12px; gap: 8px; border-radius: 16px }
+  .sa-prompt { font-size: 1.08rem }
+  .sa-feedback,.sa-explanation,.sa-hint-copy { font-size: .83rem; line-height: 1.28 }
+  .sa-steps { height: 54px; margin-top: 4px }
+  .sa-power { padding: 6px 9px }
+  .sa-hint { margin: -10px 0 }
+  .sa-atlas { gap: 12px; padding: 6px 0 }
+  .sa-title h1 { font-size: 2rem }
+  .sa-title p { margin-top: 5px; font-size: .8rem }
+  .sa-island .sa-sprite { width: min(100%,35vh) }
+  .sa-island-name { padding: 6px; border-radius: 14px }
+  .sa-island-name strong { font-size: 1.1rem }
+  .sa-island-name .sa-label { font-size: .58rem }
+  .sa-island-level { font-size: .8rem }
+}
+@media (max-height: 440px) and (min-width: 681px), (max-height: 720px) and (max-width: 680px) {
+  .sa-console { padding: 8px 11px; gap: 6px; border-radius: 14px }
+  .sa-prompt { font-size: 1rem; line-height: 1.18 }
+  .sa-stage { gap: 7px; padding: 5px 0 }
+  .sa-console .sa-hint { margin: -10px 0; font-size: .85rem; min-height: 40px }
+  .sa-steps { height: 51px; margin: 4px auto 6px }
+  .sa-tread { font-size: .75rem }
+  .sa-power { padding: 5px 8px }
+  .sa-power strong { font-size: .91rem }
+  .sa-power small { font-size: .72rem; line-height: 1.24 }
+  .sa-power svg { width: 19px }
+  .sa-scene { border-radius: 14px }
+  .sa-feedback,.sa-explanation,.sa-hint-copy { margin: 6px 0 0; line-height: 1.25; font-size: .85rem }
+  .sa-console .chem-controls { gap: 4px }
+  .sa-console .chem-controls .chem-control.sa-btn { min-height: 64px; gap: 2px; padding: 4px 1px }
+  .sa-console :is(.sa-force-controls,.sa-optics-controls,.bio-lenses) { gap: 5px }
+  .sa-atlas { gap: 8px; padding: .5vh 0 }
+  .sa-title p { margin-top: 4px; font-size: .8rem }
+  .sa-island-name { padding: 6px }
+}
+@media (max-height: 355px) and (min-width: 551px) {
+  .sa-title p { display: none }
+  .sa-header { min-height: 41px }
+  .sa-stage { align-items: start; padding-top: 1px }
+  .sa-window { position: sticky; top: 0 }
+  .sa-island-name strong { font-size: 1rem }
+  .sa-island-name { width: 98% }
+  .sa-stage .sa-window .sa-steps { margin-top: 3px }
+  .sa-console .sa-power:disabled:not([data-active=true]) small { display: none }
+  .sa-prompt { font-size: .96rem }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sa-root *, .sa-root *::before, .sa-root *::after { animation: none !important; transition: none !important }
+}
+
+.sa-atlas-select { gap: clamp(18px,4vh,44px); padding-block: 1vh 3vh }
+.sa-mode-switch {
+  display:flex; padding:5px; border:1px solid #76d9df50; border-radius:22px; background:#031323cc;
+  margin-bottom: 2vh; max-width: 100%;
+}
+.sa-mode-switch button {
+  font: 570 clamp(.9rem,1.45vw,1.15rem) var(--display); color:#ddf5ff; border-radius:17px;
+  min-height:44px; padding:8px clamp(14px,2vw,27px); display:flex; align-items:center; justify-content:center; gap:8px;
+}
+.sa-mode-switch button[aria-pressed=true] {
+  color:#102634; background:linear-gradient(#fff2ad,#ffcc4e); box-shadow: inset 0 1px #fff5de,0 2px #a8752e;
+}
+@media (max-width:680px) {
+  .sa-mode-switch { margin-bottom:0; width:100%; padding:3px; max-width:440px; }
+  .sa-mode-switch button { flex:1; padding:6px 2px; gap:4px; flex-direction:column; font-size:clamp(.73rem,3.3vw,.93rem); white-space:nowrap }
+  .sa-atlas-select { gap:clamp(12px,2.2vh,26px) }
+  .sa-atlas-select .sa-island .sa-sprite { width:min(98%,20vh) }
+}
+@media (max-height:720px) {
+  .sa-atlas-select { padding-block:1vh; gap:1.7vh }
+  .sa-atlas-select .sa-title h1 { font-size:clamp(2rem,7.7vh,3.6rem) }
+  .sa-atlas-select .sa-title p { margin-top:5px }
+  .sa-atlas-select .sa-island .sa-sprite { width:min(99%,35vh) }
+  .sa-mode-switch { margin-bottom:1.5vh }
+}
+@media (max-width:680px) and (orientation:portrait) and (max-height:720px) {
+  .sa-atlas-select .sa-island .sa-sprite { width:min(95%,18vh) }
+  .sa-atlas-select .sa-title p { font-size:.76rem }
+  .sa-atlas-select .sa-islands { row-gap:1.5vh }
+}
+@media (max-height:525px) and (orientation:landscape) {
+  .sa-atlas-select .sa-title { display:none }
+  .sa-mode-switch { margin-bottom:2vh; width:max-content; max-width:100%; padding:2px }
+  .sa-mode-switch button { padding:4px 12px; flex-direction:row; font-size:.88rem }
+  .sa-atlas-select .sa-island .sa-sprite { width:min(97%,32vh) }
+  .sa-atlas-select { padding-block:0; gap:1.3vh }
+}

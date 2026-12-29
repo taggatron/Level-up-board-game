@@ -213,10 +213,10 @@ export const AboutPrivacyModal: React.FC<AboutPrivacyModalProps> = ({
               <div className="font-black text-[#2C3E50]">Reset Local Profile &amp; Preferences</div>
               <div className="text-[11px] text-slate-500 font-medium">
                 {resetComplete
-                  ? 'Local player names, subject selection, and audio preferences were reset.'
+                  ? 'Names, preferences, points and island progress were reset.'
                   : confirmingReset
-                    ? 'Tap Confirm Reset to clear saved names and local preferences on this device.'
-                    : 'Clear locally stored player names and preferences saved on this device.'}
+                    ? 'Confirm Reset clears names, preferences, points and island progress on this device.'
+                    : 'Clear saved names, preferences, points and Science Ascent progress on this device.'}
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">

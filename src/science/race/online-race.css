@@ -1,0 +1,48 @@
+.sa-room {
+  width: min(100%, 460px);
+  margin: auto;
+  display: grid;
+  justify-items: stretch;
+  gap: 1rem;
+  padding: clamp(1rem, 4vw, 2rem);
+  text-align: center;
+  border-radius: 24px;
+  background: linear-gradient(150deg, #133747f5, #04131efa);
+  border: 1px solid var(--edge);
+  box-shadow: 0 20px 50px #02111760;
+}
+.sa-room > svg { justify-self: center; color: var(--aqua) }
+.sa-room h1 { font: 620 clamp(1.65rem, 5vw, 2.2rem)/1.1 var(--display) }
+.sa-room p { line-height: 1.45; text-wrap: balance }
+.sa-room :is(strong, [role=alert], [role=status]) { color: var(--gold) }
+.sa-room small { color: #c2dce1; line-height: 1.45 }
+.sa-room form { display: grid; gap: .5rem; text-align: start; border-top: 1px solid var(--edge); padding-top: 1rem }
+.sa-room label { font: 600 1rem var(--display); color: var(--aqua) }
+.sa-room form > div, .sa-room-code { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .65rem }
+.sa-room input {
+  flex: 1 1 10rem;
+  min-width: 0;
+  height: 46px;
+  font: 600 1rem/1.2 ui-monospace, monospace;
+  color: var(--cream);
+  background: #061a26;
+  border: 1px solid #7abbcc90;
+  border-radius: 12px;
+  padding: .5rem .8rem;
+}
+.sa-room input::placeholder { color: #91afb9 }
+.sa-room form button { flex: 1 0 auto }
+.sa-room-code strong { user-select: all; -webkit-user-select: all; font: 700 clamp(1.2rem, 5vw, 1.65rem)/1.2 ui-monospace, monospace }
+.sa-race-reconnect {
+  position: fixed;
+  left: 50%;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 15;
+  background: #081c28;
+  color: var(--gold);
+  border-radius: 15px;
+  padding: .65rem 1rem;
+  text-align: center;
+  pointer-events: none;
+}

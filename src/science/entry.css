@@ -1,0 +1,53 @@
+.sa-loading {
+  display: grid; height: 100dvh; place-items: center;
+  color: #fbf3df; background: #0b2732; font: 600 1.6rem var(--tt-font-display);
+}
+.sa-entry {
+  width: 100%; display: flex; align-items: center; overflow: hidden;
+  border: 3px solid #263946; border-radius: 24px; box-shadow: 5px 5px #263946;
+  flex: none; position: relative; text-align: left;
+  background: linear-gradient(90deg, #041727 3%, transparent 75%), #072333 url(./art/sky.webp) center 68% / cover;
+}
+.sa-entry:active { transform: translate(2px,2px); box-shadow: 3px 3px #263946 }
+.sa-entry-copy {
+  position: relative; z-index: 1; display: grid; justify-items: start; padding: clamp(15px,2vw,24px) 0 clamp(15px,2vw,24px) clamp(15px,3vw,32px);
+  color: #fff9e6; font-weight: 800;
+}
+.sa-entry-copy > span:first-child {
+  font-size: clamp(.57rem,1.35vw,.71rem); letter-spacing: .12em; color: #78e9db; text-transform: uppercase;
+}
+.sa-entry-copy strong {
+  font: 650 clamp(1.65rem,4.9vw,3.4rem)/1.13 var(--tt-font-display);
+  letter-spacing: -.035em; margin: 3px 0 13px;
+}
+.sa-entry em { font-style: normal; color: #ffda69 }
+.sa-explore {
+  font: 620 clamp(.85rem,2vw,1.05rem)/1.2 var(--tt-font-display); display: inline-flex;
+  gap: .62em; align-items: center; padding: .67em 1.2em; color: #2b240e;
+  background: linear-gradient(#ffea92,#ffcc44); box-shadow: 0 3px #ba741e; border-radius: 50px;
+}
+.sa-entry-art { position: absolute; right: 1.5%; top: 0; bottom: 0; left: 43%; display: flex; align-items: center; }
+.sa-sprite { display: block; aspect-ratio: 1; background: url(./art/islands.webp) no-repeat; background-size: 200% 200%; }
+.sprite-physics { background-position: 0 0; }
+.sprite-chemistry { background-position: 100% 0; }
+.sprite-biology { background-position: 0 100%; }
+.sprite-optics { background-position: 100% 100%; }
+.sa-entry .sa-sprite { flex: 1; min-width: 0; max-height: 95%; }
+.sa-entry .sa-sprite:nth-child(odd) { margin-top: 3%; }
+.sa-entry .sa-sprite:nth-child(even) { margin-bottom: 3%; }
+@media(max-width: 660px) {
+  .sa-entry-art { left: 53%; right: 3% }
+  .sa-entry .sprite-optics { display: none }
+}
+@media(max-width: 510px) {
+  .sa-entry .sprite-biology { display: none }
+  .sa-entry .sa-sprite { width: min(73%,110px); flex: none; position: absolute }
+  .sa-entry .sprite-chemistry { top: 0; right: -4% }
+  .sa-entry .sprite-physics { bottom: 0; left: -4%; z-index: 1 }
+  .sa-entry-copy strong { max-width: 5em; line-height: .97; font-size: 1.95rem }
+}
+@media(max-width: 360px) {
+  .sa-entry-art { left: 60% }
+  .sa-entry .sa-sprite { width: 88% }
+  .sa-entry .sprite-physics { left: -12% }
+}

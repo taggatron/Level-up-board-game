@@ -43,6 +43,8 @@ import {
   triggerHapticImpact,
 } from './native/mobileBridge';
 import { soundEngine } from './lib/soundEngine';
+import { ASCENT_KEY } from './science/ascent';
+import './science/entry.css';
 import {
   formatFirebaseAuthError,
   formatFirestoreError,
@@ -83,6 +85,7 @@ import {
   type PlayerRewardsState,
 } from './game/boardThemes';
 
+const ScienceAscent = React.lazy(() => import('./science/ScienceAscent'));
 const LOCAL_PLAYER1_KEY = 'tiered_tactics_p1_name_v1';
 const LOCAL_PLAYER2_KEY = 'tiered_tactics_p2_name_v1';
 const LOCAL_DECK_KEY = 'tiered_tactics_deck_v1';
@@ -111,6 +114,7 @@ function clearLocalProfileStorage(): void {
     window.localStorage.removeItem(LOCAL_PLAYER1_KEY);
     window.localStorage.removeItem(LOCAL_PLAYER2_KEY);
     window.localStorage.removeItem(LOCAL_DECK_KEY);
+    window.localStorage.removeItem(ASCENT_KEY);
   } catch {
     // ignore
   }
@@ -140,6 +144,9 @@ export default function App() {
 
   // Active match state (either offline local OR online room ID)
   const [localGame, setLocalGame] = useState<LocalGameState | null>(null);
+  const [scienceOpen, setScienceOpen] = useState(false);
+  const scienceBack = useRef<(() => void) | null>(null);
+  const scienceSnapshot = useRef<() => Record<string, unknown>>(() => ({}));
   const [onlineGameId, setOnlineGameId] = useState<string | null>(null);
   const [showOnlinePanel, setShowOnlinePanel] = useState(false);
   const [scenePhase, setScenePhase] = useState<ScenePhase>('idle');
@@ -203,6 +210,10 @@ export default function App() {
         soundEngine.setAppActive(isActive);
       },
       onHardwareBackButton: () => {
+        if (scienceBack.current) {
+          scienceBack.current();
+          return true;
+        }
         if (showAboutRef.current) {
           setShowAboutModal(false);
           return true;
@@ -300,7 +311,9 @@ export default function App() {
   // Deterministic state snapshot for automated verification
   useEffect(() => {
       (window as unknown as { render_game_to_text?: () => string }).render_game_to_text = () =>
-        JSON.stringify({
+        JSON.stringify(scienceOpen ? {
+          ...scienceSnapshot.current(), points: rewards.points, muted: isMuted,
+        } : {
           screen: localGame ? 'local_game' : onlineGameId ? 'online_game' : 'home',
           mode: localGame?.mode ?? (onlineGameId ? 'online' : null),
           deckKey,
@@ -317,7 +330,7 @@ export default function App() {
           aboutOpen: showAboutModal,
           onlinePanelOpen: showOnlinePanel,
         });
-  }, [localGame, onlineGameId, deckKey, scenePhase, isMuted, rewards.points, rewards.selectedBoard, showAboutModal, showOnlinePanel]);
+  }, [scienceOpen, localGame, onlineGameId, deckKey, scenePhase, isMuted, rewards.points, rewards.selectedBoard, showAboutModal, showOnlinePanel]);
 
   const handleToggleMute = useCallback(() => {
     const next = soundEngine.toggleMute();
@@ -393,6 +406,10 @@ export default function App() {
   const handleOnlineJoinGame = async (rawGameId: string) => {
     const gameId = rawGameId.trim();
     if (!onlineUser || !gameId) return;
+    if (/^SA-[A-Z0-9]{8}$/i.test(gameId)) {
+      setOnlineError('This code is for Science Ascent. Select Online on the island map to join.');
+      return;
+    }
     const db = getOnlineDb();
     if (!db) return;
     setOnlineBusy(true);
@@ -407,6 +424,10 @@ export default function App() {
         return;
       }
       const data = gSnap.data();
+      if (String(data.deckKey ?? '').startsWith('ascent_')) {
+        setOnlineError('Open Science Ascent and select Online to join this race.');
+        return;
+      }
       const existingPlayers: string[] = Array.isArray(data.players) ? data.players : [];
       const alreadyParticipant = existingPlayers.includes(onlineUser.uid);
       if (!alreadyParticipant && data.status !== 'waiting') {
@@ -443,6 +464,16 @@ export default function App() {
       window.setTimeout(() => setShareToast(null), 2600);
     }
   };
+
+  if (scienceOpen) {
+    return (
+      <React.Suspense fallback={<div className="sa-loading" role="status">Finding the islands…</div>}>
+        <ScienceAscent muted={isMuted} toggleMute={handleToggleMute} onLeave={() => setScienceOpen(false)}
+          grantPoints={grantPoints} points={rewards.points} toast={rewardToast?.text}
+          hardwareBack={scienceBack} snapshot={scienceSnapshot} />
+      </React.Suspense>
+    );
+  }
 
   // === ACTIVE OFFLINE MATCH VIEW (FULL-BLEED 3D GAMEPLAY) ===
   if (localGame) {
@@ -717,6 +748,25 @@ export default function App() {
           paddingRight: 'max(0.875rem, calc(var(--sar) + 0.75rem))',
         }}
       >
+        <button type="button" id="btn-science-ascent" className="sa-entry"
+          onClick={() => {
+            soundEngine.unlock();
+            triggerHapticImpact('light');
+            setScienceOpen(true);
+          }}>
+          <span className="sa-entry-copy">
+            <span>3D · Bot &amp; multiplayer</span>
+            <strong>Science <em>Ascent</em></strong>
+            <span className="sa-explore">Explore islands <ArrowLeft size={16} className="rotate-180" /></span>
+          </span>
+          <span className="sa-entry-art" aria-hidden="true">
+            <span className="sa-sprite sprite-physics" />
+            <span className="sa-sprite sprite-chemistry" />
+            <span className="sa-sprite sprite-biology" />
+            <span className="sa-sprite sprite-optics" />
+          </span>
+        </button>
+
         {/* Hero Play Mode Cards */}
         <section className="grid grid-cols-1 md:grid-cols-3 gap-3.5 sm:gap-4">
           {/* Solo vs Bot */}
@@ -1090,7 +1140,7 @@ function OnlineLobbyPanel({
     const unsub = onSnapshot(
       q,
       (snap) => {
-        setWaitingGames(snap.docs.map((d) => ({ id: d.id })));
+        setWaitingGames(snap.docs.filter(d => !String(d.get('deckKey') ?? '').startsWith('ascent_')).map(d => ({ id: d.id })));
       },
       (err) => {
         onError(formatFirestoreError(err, OperationType.LIST, 'games'));
@@ -1371,7 +1421,7 @@ function OnlineGameRoom({
     const unsub = onSnapshot(
       doc(db, 'games', gameId),
       (docSnap) => {
-        if (docSnap.exists()) {
+        if (docSnap.exists() && !String(docSnap.get('deckKey') ?? '').startsWith('ascent_')) {
           setGame(docSnap.data());
         } else {
           setRoomError('This room no longer exists.');
