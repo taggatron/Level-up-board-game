@@ -6,10 +6,10 @@ import { MoveRight, RotateCcw, Home, Sun, Moon, Gem, Sparkles, Lock, Check, Star
 import confetti from 'canvas-confetti';
 import { motion, AnimatePresence } from 'motion/react';
 
-import diffUrl from './wood_table_001_1k.blend/textures/wood_table_001_diff_1k.jpg';
-import dispUrl from './wood_table_001_1k.blend/textures/wood_table_001_disp_1k.png';
-import roughUrl from './wood_table_001_1k.blend/textures/wood_table_001_rough_1k.jpg';
-import cardBackUrl from './Lvl_up_card_back.png';
+import diffUrl from './assets/textures/wood_table_diff.webp';
+import dispUrl from './assets/textures/wood_table_disp.webp';
+import roughUrl from './assets/textures/wood_table_rough.webp';
+import cardBackUrl from './assets/textures/card_back.webp';
 import { soundEngine } from './lib/soundEngine';
 import {
   hideNativeSplashScreen,
@@ -125,6 +125,41 @@ const extrudeSettings = {
   bevelThickness: 0.01,
 };
 
+let cachedSquarePieceGeo: THREE.ExtrudeGeometry | null = null;
+let cachedTrianglePieceGeo: THREE.ExtrudeGeometry | null = null;
+let didPreloadSceneAssets = false;
+
+function getPieceGeometry(piece: number): THREE.ExtrudeGeometry {
+  if (piece === 1) {
+    if (!cachedSquarePieceGeo) {
+      cachedSquarePieceGeo = new THREE.ExtrudeGeometry(squareHoleShape, extrudeSettings);
+    }
+    return cachedSquarePieceGeo;
+  }
+  if (!cachedTrianglePieceGeo) {
+    cachedTrianglePieceGeo = new THREE.ExtrudeGeometry(triangleHoleShape, extrudeSettings);
+  }
+  return cachedTrianglePieceGeo;
+}
+
+export function preloadGameSceneAssets(): void {
+  if (didPreloadSceneAssets || typeof window === 'undefined') return;
+  didPreloadSceneAssets = true;
+  try {
+    useTexture.preload([diffUrl, dispUrl, roughUrl, cardBackUrl]);
+    getSoftShadowTexture();
+    getRectContactShadowTexture('soft');
+    getRectContactShadowTexture('tight');
+    getRiserCreviceShadowTexture();
+    getBonusTexture();
+    getDustPuffTexture();
+    getPieceGeometry(1);
+    getPieceGeometry(2);
+  } catch {
+    // Non-fatal: assets still load on demand when GameScene mounts
+  }
+}
+
 function DeskMaterial({
   useBumpMap = true,
   anisotropy = 4,
@@ -162,7 +197,40 @@ function DeskMaterial({
   );
 }
 
-function IntroCameraAnimation({ setIsIntroDone }: { setIsIntroDone: (val: boolean) => void }) {
+function SceneReadyGate({ onReady }: { onReady: () => void }) {
+  const { gl, scene, camera } = useThree();
+  const frameCountRef = useRef(0);
+  const compiledRef = useRef(false);
+  const doneRef = useRef(false);
+
+  useFrame(() => {
+    if (doneRef.current) return;
+    if (!compiledRef.current) {
+      compiledRef.current = true;
+      try {
+        gl.compile(scene, camera);
+      } catch {
+        // Continue gracefully if precompile throws on restricted drivers
+      }
+      return;
+    }
+    frameCountRef.current += 1;
+    if (frameCountRef.current >= 2) {
+      doneRef.current = true;
+      onReady();
+    }
+  });
+
+  return null;
+}
+
+function IntroCameraAnimation({
+  ready,
+  setIsIntroDone,
+}: {
+  ready: boolean;
+  setIsIntroDone: (val: boolean) => void;
+}) {
   const { camera, size } = useThree();
   const [done, setDone] = useState(false);
   const time = useRef(0);
@@ -190,9 +258,9 @@ function IntroCameraAnimation({ setIsIntroDone }: { setIsIntroDone: (val: boolea
   }, [camera, startPos]);
 
   useFrame((_, delta) => {
-    if (done) return;
+    if (!ready || done) return;
 
-    time.current += delta;
+    time.current += Math.min(delta, 0.05);
     const duration = 2.0;
     const t = Math.min(time.current / duration, 1.0);
     const ease = 1 - Math.pow(1 - t, 3);
@@ -258,10 +326,20 @@ export function GameScene({
   const [question, setQuestion] = useState<Question | null>(null);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [introDone, setIntroDone] = useState(false);
+  const [isSceneReady, setIsSceneReady] = useState(false);
   const [isBoardPickerOpen, setIsBoardPickerOpen] = useState(false);
   const [isTriviaDeckScattered, setIsTriviaDeckScattered] = useState(false);
   const [drawBurstCount, setDrawBurstCount] = useState(0);
   const graphicsProfile = useMemo(() => getRuntimeGraphicsProfile(), []);
+
+  // Safety fallback so the loading veil can never get stuck on degraded WebGL contexts
+  useEffect(() => {
+    if (isSceneReady) return;
+    const fallbackTimer = window.setTimeout(() => {
+      setIsSceneReady(true);
+    }, 2600);
+    return () => window.clearTimeout(fallbackTimer);
+  }, [isSceneReady]);
   const [climbSurgeState, setClimbSurgeState] = useState<{
     key: number;
     color: string;
@@ -654,7 +732,8 @@ export function GameScene({
       >
         <Suspense fallback={null}>
           <AdaptivePerformanceMonitor minDpr={1} />
-          <IntroCameraAnimation setIsIntroDone={setIntroDone} />
+          <SceneReadyGate onReady={() => setIsSceneReady(true)} />
+          <IntroCameraAnimation ready={isSceneReady} setIsIntroDone={setIntroDone} />
           <color attach="background" args={[deckTheme.skyCorner]} />
           <fog
             attach="fog"
@@ -1112,7 +1191,7 @@ export function GameScene({
 
       {/* Bottom-Center Dock: Optional Bonuses + Primary Draw CTA (Unobstructed 3D Board!) */}
       <AnimatePresence>
-        {status === 'playing' && phase === 'idle' && (
+        {isSceneReady && status === 'playing' && phase === 'idle' && (
           <motion.div
             initial={{ opacity: 0, scale: 0.94, y: 0, x: '-50%' }}
             animate={{
@@ -1325,6 +1404,73 @@ export function GameScene({
           </div>
         </div>
       )}
+
+      {/* Smooth Theme-Matched Loading Veil While 3D Board, Textures & Shaders Warm Up */}
+      <AnimatePresence>
+        {!isSceneReady && (
+          <motion.div
+            id="scene-loading-overlay"
+            initial={{ opacity: 1 }}
+            exit={{ opacity: 0, scale: 1.02 }}
+            transition={{ duration: 0.36, ease: 'easeOut' }}
+            className="fixed inset-0 z-40 flex flex-col items-center justify-center gap-4 px-6 pointer-events-none"
+            style={{
+              background: `radial-gradient(ellipse 75% 65% at 50% 44%, ${deckTheme.skyCenter} 0%, ${deckTheme.skyMid} 52%, ${deckTheme.skyCorner} 100%)`,
+            }}
+          >
+            <div
+              className={`rounded-3xl border px-7 py-6 flex flex-col items-center gap-3.5 backdrop-blur-xl shadow-2xl ${
+                isLightTheme
+                  ? 'bg-white/78 border-[#2C3E50]/15 text-[#2C3E50]'
+                  : 'bg-[#101826]/78 border-white/15 text-white'
+              }`}
+            >
+              {/* Animated 3-step miniature podium */}
+              <div className="flex items-end gap-1.5 h-9" aria-hidden="true">
+                <span
+                  className="w-4 h-4 rounded-sm animate-pulse"
+                  style={{ backgroundColor: deckTheme.accent, animationDelay: '0ms' }}
+                />
+                <span
+                  className="w-4 h-6 rounded-sm animate-pulse"
+                  style={{ backgroundColor: deckTheme.accent, animationDelay: '150ms' }}
+                />
+                <span
+                  className="w-4 h-8 rounded-sm animate-pulse"
+                  style={{ backgroundColor: '#FFE66D', animationDelay: '300ms' }}
+                />
+              </div>
+
+              <div className="text-center">
+                <p className="font-display text-lg font-bold tracking-tight">
+                  Setting up the 3D Board…
+                </p>
+                <p
+                  className={`text-xs font-semibold mt-0.5 ${
+                    isLightTheme ? 'text-slate-600' : 'text-slate-300'
+                  }`}
+                >
+                  {activeBoardDef.name}
+                </p>
+              </div>
+
+              <div
+                className={`w-44 h-1.5 rounded-full overflow-hidden ${
+                  isLightTheme ? 'bg-[#2C3E50]/12' : 'bg-white/12'
+                }`}
+              >
+                <motion.div
+                  className="h-full w-1/2 rounded-full"
+                  style={{ backgroundColor: deckTheme.accent }}
+                  initial={{ x: '-100%' }}
+                  animate={{ x: '200%' }}
+                  transition={{ duration: 1.05, repeat: Infinity, ease: 'easeInOut' }}
+                />
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -2272,7 +2418,10 @@ function TableFrame({
   boardTheme?: BoardThemeId;
   accentColor?: string;
 }) {
-  const circuitTex = useMemo(() => getObsidianCircuitTexture(), []);
+  const circuitTex = useMemo(
+    () => (boardTheme === 'obsidian_glass' ? getObsidianCircuitTexture() : null),
+    [boardTheme],
+  );
   const corners: [number, number][] = useMemo(
     () => [
       [-3.02, -3.02],
@@ -2287,10 +2436,12 @@ function TableFrame({
   if (boardTheme === 'obsidian_glass') {
     return (
       <group key="table-frame-obsidian" name="table-frame-obsidian">
-        <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[5.9, 5.9]} />
-          <meshBasicMaterial map={circuitTex} transparent depthWrite={false} />
-        </mesh>
+        {circuitTex && (
+          <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[5.9, 5.9]} />
+            <meshBasicMaterial map={circuitTex} transparent depthWrite={false} />
+          </mesh>
+        )}
 
         {/* Soft teal stair-reflection pool on the smoked obsidian glass */}
         <mesh position={[0, 0.003, 0.4]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -2600,23 +2751,29 @@ function Board({
   const toyboxColors = ['#4ECDC4', '#5CD7CE', '#74E3DB', '#45C4BB'];
 
   const riserLabels = useMemo(
-    () => [
-      getRiserEtchedTexture('L1', isToybox ? 'rgba(20, 62, 62, 0.7)' : 'rgba(255, 255, 255, 0.62)'),
-      getRiserEtchedTexture('L2', isToybox ? 'rgba(20, 62, 62, 0.7)' : 'rgba(255, 255, 255, 0.62)'),
-      getRiserEtchedTexture('L3', isToybox ? 'rgba(20, 62, 62, 0.7)' : 'rgba(255, 255, 255, 0.62)'),
-      getRiserEtchedTexture('L4', isToybox ? 'rgba(20, 62, 62, 0.78)' : 'rgba(255, 243, 196, 0.85)'),
-    ],
-    [isToybox],
+    () =>
+      isObsidian
+        ? []
+        : [
+            getRiserEtchedTexture('L1', isToybox ? 'rgba(20, 62, 62, 0.7)' : 'rgba(255, 255, 255, 0.62)'),
+            getRiserEtchedTexture('L2', isToybox ? 'rgba(20, 62, 62, 0.7)' : 'rgba(255, 255, 255, 0.62)'),
+            getRiserEtchedTexture('L3', isToybox ? 'rgba(20, 62, 62, 0.7)' : 'rgba(255, 255, 255, 0.62)'),
+            getRiserEtchedTexture('L4', isToybox ? 'rgba(20, 62, 62, 0.78)' : 'rgba(255, 243, 196, 0.85)'),
+          ],
+    [isObsidian, isToybox],
   );
 
   const obsLabels = useMemo(
-    () => [
-      getObsidianCornerLabelTexture('L1'),
-      getObsidianCornerLabelTexture('L2'),
-      getObsidianCornerLabelTexture('L3'),
-      getObsidianCornerLabelTexture('L4'),
-    ],
-    [],
+    () =>
+      isObsidian
+        ? [
+            getObsidianCornerLabelTexture('L1'),
+            getObsidianCornerLabelTexture('L2'),
+            getObsidianCornerLabelTexture('L3'),
+            getObsidianCornerLabelTexture('L4'),
+          ]
+        : [],
+    [isObsidian],
   );
 
   const generateSteps = (playerIdx: number) => {
@@ -3802,12 +3959,12 @@ function Piece({
       </mesh>
       <mesh
         ref={meshRef}
+        geometry={getPieceGeometry(piece)}
         position={[0, 0.014, 0]}
         rotation={[-Math.PI / 2, 0, 0]}
         scale={[1.5, 1.5, 1.5]}
         castShadow
       >
-        <extrudeGeometry args={[piece === 1 ? squareHoleShape : triangleHoleShape, extrudeSettings]} />
         <meshPhysicalMaterial
           color={piece === 1 ? '#FFE66D' : '#FF6B6B'}
           roughness={0.2}

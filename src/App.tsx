@@ -33,7 +33,7 @@ import {
   Check,
   Palette,
 } from 'lucide-react';
-import { GameScene, type ScenePhase } from './GameScene';
+import { GameScene, preloadGameSceneAssets, type ScenePhase } from './GameScene';
 import { AboutPrivacyModal } from './components/AboutPrivacyModal';
 import {
   APP_VERSION,
@@ -174,6 +174,19 @@ export default function App() {
   useEffect(() => {
     void hideNativeSplashScreen();
 
+    // Silently decode & pre-warm 3D textures/geometries while on the Home screen
+    let idleId: number | null = null;
+    let timeoutId: number | null = null;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      idleId = win.requestIdleCallback(() => preloadGameSceneAssets(), { timeout: 1200 });
+    } else {
+      timeoutId = window.setTimeout(() => preloadGameSceneAssets(), 350);
+    }
+
     const unlockOnce = () => {
       soundEngine.unlock();
     };
@@ -209,6 +222,12 @@ export default function App() {
     });
 
     return () => {
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
       window.removeEventListener('pointerdown', unlockOnce);
       window.removeEventListener('keydown', unlockOnce);
       document.removeEventListener('visibilitychange', onVisibilityChange);

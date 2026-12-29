@@ -246,7 +246,7 @@ export function ProceduralSkyDome({ deckTheme }: { deckTheme: DeckTheme }) {
 
   return (
     <mesh name="procedural-sky-dome" frustumCulled={false}>
-      <sphereGeometry args={[48, 32, 24]} />
+      <sphereGeometry args={[48, 24, 16]} />
       <shaderMaterial
         ref={matRef}
         vertexShader={SKY_VERTEX_SHADER}
@@ -260,7 +260,10 @@ export function ProceduralSkyDome({ deckTheme }: { deckTheme: DeckTheme }) {
   );
 }
 
-function createSoftboxTexture(): THREE.CanvasTexture {
+let cachedSoftboxTexture: THREE.CanvasTexture | null = null;
+
+function getSoftboxTexture(): THREE.CanvasTexture {
+  if (cachedSoftboxTexture) return cachedSoftboxTexture;
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -284,8 +287,11 @@ function createSoftboxTexture(): THREE.CanvasTexture {
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  cachedSoftboxTexture = tex;
   return tex;
 }
+
+const pmremEnvCache = new WeakMap<THREE.WebGLRenderer, Map<string, THREE.WebGLRenderTarget>>();
 
 export function StudioEnvironment({
   accentColor,
@@ -297,75 +303,83 @@ export function StudioEnvironment({
   const { gl, scene } = useThree();
 
   useEffect(() => {
-    const pmrem = new THREE.PMREMGenerator(gl);
-    pmrem.compileEquirectangularShader();
-
-    const envScene = new THREE.Scene();
-    const isObsidian = boardTheme === 'obsidian_glass';
-    envScene.background = new THREE.Color(
-      boardTheme === 'sunlit_wood'
-        ? '#D8D4CB'
-        : boardTheme === 'toybox_bright'
-          ? '#DCE8F5'
-          : isObsidian
-            ? '#080D15'
-            : '#141B26',
-    );
-
-    const softboxTex = createSoftboxTexture();
-    const disposables: { dispose: () => void }[] = [softboxTex];
-
-    const addSoftbox = (
-      color: string,
-      intensity: number,
-      pos: [number, number, number],
-      lookAt: [number, number, number],
-      scale: [number, number],
-    ) => {
-      const geo = new THREE.PlaneGeometry(scale[0], scale[1]);
-      const col = new THREE.Color(color).multiplyScalar(intensity);
-      const mat = new THREE.MeshBasicMaterial({
-        color: col,
-        alphaMap: softboxTex,
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(pos[0], pos[1], pos[2]);
-      mesh.lookAt(lookAt[0], lookAt[1], lookAt[2]);
-      envScene.add(mesh);
-      disposables.push(geo, mat);
-    };
-
-    if (boardTheme === 'sunlit_wood') {
-      // Soft diffused studio HDRI: warm overhead softbox + warm key + cool sky fill + warm linen floor bounce
-      addSoftbox('#FFF6E6', 1.1, [0, 9.5, 2.5], [0, 0, 0], [16, 12]);
-      addSoftbox('#FFE6C2', 0.95, [8.5, 6.5, 5.5], [0, 0, 0], [11, 8]);
-      addSoftbox('#B9D7F0', 0.75, [-9.5, 4.5, 3.0], [0, 0, 0], [12, 8]);
-      addSoftbox('#C9BEB0', 0.45, [0, -6.5, 0], [0, 0, 0], [16, 16]);
-    } else if (boardTheme === 'classic_wood') {
-      // Low-intensity pendant studio HDRI: warm tungsten overhead + cool steel fill + subtle brass side bounce
-      addSoftbox('#FFE2B8', 1.25, [0, 9.0, 2.0], [0, 0, 0], [14, 10]);
-      addSoftbox('#FFD8A6', 0.9, [8.0, 6.0, 5.5], [0, 0, 0], [10, 7]);
-      addSoftbox('#8CBCE0', 0.7, [-9.5, 4.0, 3.0], [0, 0, 0], [11, 7]);
-      addSoftbox('#1D2430', 0.45, [0, -6.5, 0], [0, 0, 0], [16, 16]);
-    } else if (boardTheme === 'toybox_bright') {
-      // Soft daylight cyclorama studio HDRI for matte plastics
-      addSoftbox('#FFFDF8', 1.35, [0, 9.5, 2.5], [0, 0, 0], [16, 12]);
-      addSoftbox('#FFF0D4', 0.95, [8.5, 6.0, 5.5], [0, 0, 0], [11, 8]);
-      addSoftbox('#BBDDF8', 0.8, [-9.5, 4.5, 3.0], [0, 0, 0], [11, 8]);
-      addSoftbox(accentColor, 0.35, [-5.0, 3.0, -7.0], [0, 0, 0], [8, 6]);
-      addSoftbox('#EAE4D8', 0.6, [0, -6.5, 0], [0, 0, 0], [16, 16]);
-    } else {
-      // Sleek dark-lounge HDRI: soft warm overhead diffuser + cool cyan-ice rim softboxes
-      addSoftbox('#FFEAD0', 0.95, [2.0, 10.0, 3.0], [0, 0, 0], [12, 7]);
-      addSoftbox('#5EDDF0', 1.15, [-10.0, 3.5, 2.5], [0, 0, 0], [11, 4.5]);
-      addSoftbox('#93C5FD', 0.9, [10.0, 4.5, -2.5], [0, 0, 0], [11, 4.5]);
-      addSoftbox('#0B1018', 0.45, [0, -6.5, 0], [0, 0, 0], [16, 16]);
+    const cacheKey = `${boardTheme}:${accentColor}`;
+    let glCache = pmremEnvCache.get(gl);
+    if (!glCache) {
+      glCache = new Map();
+      pmremEnvCache.set(gl, glCache);
     }
 
-    const envRT = pmrem.fromScene(envScene, 0.04);
+    let envRT = glCache.get(cacheKey);
+    if (!envRT) {
+      const pmrem = new THREE.PMREMGenerator(gl);
+      const envScene = new THREE.Scene();
+      const isObsidian = boardTheme === 'obsidian_glass';
+      envScene.background = new THREE.Color(
+        boardTheme === 'sunlit_wood'
+          ? '#D8D4CB'
+          : boardTheme === 'toybox_bright'
+            ? '#DCE8F5'
+            : isObsidian
+              ? '#080D15'
+              : '#141B26',
+      );
+
+      const softboxTex = getSoftboxTexture();
+      const disposables: { dispose: () => void }[] = [];
+
+      const addSoftbox = (
+        color: string,
+        intensity: number,
+        pos: [number, number, number],
+        lookAt: [number, number, number],
+        scale: [number, number],
+      ) => {
+        const geo = new THREE.PlaneGeometry(scale[0], scale[1]);
+        const col = new THREE.Color(color).multiplyScalar(intensity);
+        const mat = new THREE.MeshBasicMaterial({
+          color: col,
+          alphaMap: softboxTex,
+          transparent: true,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(pos[0], pos[1], pos[2]);
+        mesh.lookAt(lookAt[0], lookAt[1], lookAt[2]);
+        envScene.add(mesh);
+        disposables.push(geo, mat);
+      };
+
+      if (boardTheme === 'sunlit_wood') {
+        addSoftbox('#FFF6E6', 1.1, [0, 9.5, 2.5], [0, 0, 0], [16, 12]);
+        addSoftbox('#FFE6C2', 0.95, [8.5, 6.5, 5.5], [0, 0, 0], [11, 8]);
+        addSoftbox('#B9D7F0', 0.75, [-9.5, 4.5, 3.0], [0, 0, 0], [12, 8]);
+        addSoftbox('#C9BEB0', 0.45, [0, -6.5, 0], [0, 0, 0], [16, 16]);
+      } else if (boardTheme === 'classic_wood') {
+        addSoftbox('#FFE2B8', 1.25, [0, 9.0, 2.0], [0, 0, 0], [14, 10]);
+        addSoftbox('#FFD8A6', 0.9, [8.0, 6.0, 5.5], [0, 0, 0], [10, 7]);
+        addSoftbox('#8CBCE0', 0.7, [-9.5, 4.0, 3.0], [0, 0, 0], [11, 7]);
+        addSoftbox('#1D2430', 0.45, [0, -6.5, 0], [0, 0, 0], [16, 16]);
+      } else if (boardTheme === 'toybox_bright') {
+        addSoftbox('#FFFDF8', 1.35, [0, 9.5, 2.5], [0, 0, 0], [16, 12]);
+        addSoftbox('#FFF0D4', 0.95, [8.5, 6.0, 5.5], [0, 0, 0], [11, 8]);
+        addSoftbox('#BBDDF8', 0.8, [-9.5, 4.5, 3.0], [0, 0, 0], [11, 8]);
+        addSoftbox(accentColor, 0.35, [-5.0, 3.0, -7.0], [0, 0, 0], [8, 6]);
+        addSoftbox('#EAE4D8', 0.6, [0, -6.5, 0], [0, 0, 0], [16, 16]);
+      } else {
+        addSoftbox('#FFEAD0', 0.95, [2.0, 10.0, 3.0], [0, 0, 0], [12, 7]);
+        addSoftbox('#5EDDF0', 1.15, [-10.0, 3.5, 2.5], [0, 0, 0], [11, 4.5]);
+        addSoftbox('#93C5FD', 0.9, [10.0, 4.5, -2.5], [0, 0, 0], [11, 4.5]);
+        addSoftbox('#0B1018', 0.45, [0, -6.5, 0], [0, 0, 0], [16, 16]);
+      }
+
+      envRT = pmrem.fromScene(envScene, 0.04);
+      glCache.set(cacheKey, envRT);
+      pmrem.dispose();
+      for (const d of disposables) d.dispose();
+    }
+
     const prevEnv = scene.environment;
     const prevIntensity = scene.environmentIntensity;
     scene.environment = envRT.texture;
@@ -382,9 +396,6 @@ export function StudioEnvironment({
     return () => {
       scene.environment = prevEnv;
       scene.environmentIntensity = prevIntensity;
-      envRT.dispose();
-      pmrem.dispose();
-      for (const d of disposables) d.dispose();
     };
   }, [gl, scene, accentColor, boardTheme]);
 
@@ -450,6 +461,23 @@ function createPedestalShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+let cachedPedestalGlowTex: THREE.CanvasTexture | null = null;
+let cachedPedestalShadowTex: THREE.CanvasTexture | null = null;
+let cachedPedestalDeskFadeTex: THREE.CanvasTexture | null = null;
+
+function getPedestalGlowTex(): THREE.CanvasTexture {
+  if (!cachedPedestalGlowTex) cachedPedestalGlowTex = createGlowDiscTexture('#38BDF8');
+  return cachedPedestalGlowTex;
+}
+function getPedestalShadowTex(): THREE.CanvasTexture {
+  if (!cachedPedestalShadowTex) cachedPedestalShadowTex = createPedestalShadowTexture();
+  return cachedPedestalShadowTex;
+}
+function getPedestalDeskFadeTex(): THREE.CanvasTexture {
+  if (!cachedPedestalDeskFadeTex) cachedPedestalDeskFadeTex = createFeatheredDeskTexture();
+  return cachedPedestalDeskFadeTex;
+}
+
 export function FloatingPedestalOrrery({
   accentColor,
   activeTurnColor,
@@ -466,27 +494,9 @@ export function FloatingPedestalOrrery({
   const isLight = boardTheme === 'sunlit_wood' || boardTheme === 'toybox_bright';
   const isObsidian = boardTheme === 'obsidian_glass';
 
-  const glowTex = useMemo(() => createGlowDiscTexture('#38BDF8'), []);
-  const shadowDiscTex = useMemo(() => createPedestalShadowTexture(), []);
-  const deskFadeTex = useMemo(() => createFeatheredDeskTexture(), []);
-
-  useEffect(() => {
-    return () => {
-      glowTex.dispose();
-    };
-  }, [glowTex]);
-
-  useEffect(() => {
-    return () => {
-      shadowDiscTex.dispose();
-    };
-  }, [shadowDiscTex]);
-
-  useEffect(() => {
-    return () => {
-      deskFadeTex.dispose();
-    };
-  }, [deskFadeTex]);
+  const glowTex = useMemo(() => getPedestalGlowTex(), []);
+  const shadowDiscTex = useMemo(() => getPedestalShadowTex(), []);
+  const deskFadeTex = useMemo(() => getPedestalDeskFadeTex(), []);
 
   useFrame((state, delta) => {
     if (!haloMatRef.current) return;
@@ -548,7 +558,7 @@ export function FloatingPedestalOrrery({
       </mesh>
       {/* Subtle turn-colored recessed seam under the plinth */}
       <mesh position={[0, -0.21, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[2.6, 0.02, 8, 64]} />
+        <torusGeometry args={[2.6, 0.02, 8, 40]} />
         <meshBasicMaterial
           ref={haloMatRef}
           color={activeTurnColor}
@@ -558,7 +568,7 @@ export function FloatingPedestalOrrery({
       </mesh>
       {/* Soft grounding studio ambient shadow disc */}
       <mesh position={[0, -0.48, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <circleGeometry args={[5.4, 48]} />
+        <circleGeometry args={[5.4, 32]} />
         <meshBasicMaterial
           map={shadowDiscTex}
           transparent

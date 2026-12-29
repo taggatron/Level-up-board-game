@@ -14,3 +14,7 @@ declare module "*.svg" {
   const val: string;
   export default val;
 }
+declare module "*.webp" {
+  const val: string;
+  export default val;
+}
