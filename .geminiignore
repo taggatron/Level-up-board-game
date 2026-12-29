@@ -11,3 +11,11 @@ android/keystore.properties
 ios/build/
 android/app/build/
 node_modules/
+
+# Local data extracts and browser profiles
+*.csv
+*.xlsx
+*.sqlite
+*.jsonl
+db/
+puppeteer_profile/
