@@ -6,11 +6,13 @@ import {
 } from 'firebase/firestore';
 import { getOnlineAuth, getOnlineDb, isOnlineMultiplayerAvailable, signInOnlineGuest } from '../../lib/firebase';
 import type { Island } from '../ascent';
+import { SpaceBackdrop } from '../SpaceBackdrop';
 import { isRaceState, newRace, resolveRace, type RaceAction, type RaceState, type Seat } from './raceEngine';
 import './online-race.css';
 
 type Props = {
   island: Island;
+  reduced?: boolean;
   onLeave: () => void;
   renderMatch: (state: RaceState, seat: Seat, submit: (action: RaceAction) => Promise<void>, code: string) => ReactNode;
 };
@@ -38,7 +40,7 @@ function gameFields(state: RaceState, players: string[]) {
   return {
     board: state.board, turn: players[state.turn], turnCount: state.turnCount,
     winner: state.winner === null ? '' : players[state.winner],
-    activeEffects: { ascentV1: state }, updatedAt: serverTimestamp(),
+    activeEffects: { ascentV2: state }, updatedAt: serverTimestamp(),
   };
 }
 
@@ -47,7 +49,7 @@ function readRoom(snap: DocumentSnapshot): Room {
   const invalid = new RoomError('This room is not compatible with this version of Science Ascent.');
   const deck = snap.get('deckKey');
   if (typeof deck !== 'string' || !deck.startsWith('ascent_') || snap.get('id') !== snap.id) throw invalid;
-  const state: unknown = snap.get('activeEffects.ascentV1');
+  const state: unknown = snap.get('activeEffects.ascentV2');
   if (!isRaceState(state) || deck !== 'ascent_' + state.island) throw invalid;
   const players = snap.get('players');
   const status = snap.get('status');
@@ -109,7 +111,7 @@ async function playTurn(session: Session, shown: RaceState, action: RaceAction) 
   });
 }
 
-export function OnlineRace({ island, onLeave, renderMatch }: Props) {
+export function OnlineRace({ island, reduced = false, onLeave, renderMatch }: Props) {
   const available = isOnlineMultiplayerAvailable();
   const [code, setCode] = useState('');
   const [session, setSession] = useState<Session | null>(null);
@@ -209,6 +211,7 @@ export function OnlineRace({ island, onLeave, renderMatch }: Props) {
 
   const disabled = busy || offline || !available;
   return <>
+    <SpaceBackdrop palette={island} reduced={reduced} />
     <header className="sa-header">
       <button className="sa-icon" onClick={onLeave} aria-label="Back to islands"><ArrowLeft size={21} /></button>
       <span className="sa-label">Two devices</span>

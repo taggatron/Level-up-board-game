@@ -62,7 +62,7 @@ function Power({ island, climb, powerUp }: Pick<Game,'island'|'climb'|'powerUp'>
     disabled={!canUse} aria-label={badge + ' ' + title + '. ' + notice} onClick={powerUp}>
     <Icon size={25} />
     <span><strong>{title}</strong>
-      <small>{climb.power === 'spent' ? 'Triple jump complete' : !climb.level ? 'Solve one puzzle to unlock' : notice}</small>
+      <small>{climb.power === 'spent' ? 'Double jump complete' : !climb.level ? 'Solve one puzzle to unlock' : notice}</small>
     </span>
     <b>{!climb.level ? <LockKeyhole size={16} /> : badge}</b>
   </button>;

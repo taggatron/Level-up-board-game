@@ -1,5 +1,5 @@
-export const ASCENT_KEY = 'tiered_tactics_science_ascent_v1';
-export const SUMMIT = 7;
+export const ASCENT_KEY = 'tiered_tactics_science_ascent_v2';
+export const SUMMIT = 4;
 export const ISLANDS = ['physics', 'chemistry', 'biology', 'optics'] as const;
 export type Island = typeof ISLANDS[number];
 export type Climb = {
@@ -14,7 +14,7 @@ export type Climb = {
 export type Expedition = Record<Island, Climb>;
 
 export const POWERS = {
-  physics: { title: 'Slingshot', detail: 'Jump three levels on your next correct launch.' },
+  physics: { title: 'Slingshot', detail: 'Jump two levels on your next correct launch.' },
   chemistry: { title: 'Set on Fire', detail: 'Climb two levels per correct answer for the rest of this climb.' },
   biology: { title: 'Cell Division', detail: 'Climb two levels on every second correct identification.' },
   optics: { title: 'Perfect Reflection', detail: 'Climb two levels when you aim correctly on your first try.' },
@@ -37,7 +37,7 @@ export function climbAfterSuccess(island: Island, climb: Climb): Climb {
   if (power === 'active') {
     switch (island) {
       case 'chemistry': step = 2; break;
-      case 'physics': step = 3; power = 'spent'; break;
+      case 'physics': step = 2; power = 'spent'; break;
       case 'biology':
         step = climb.charged ? 2 : 1;
         charged = !climb.charged;

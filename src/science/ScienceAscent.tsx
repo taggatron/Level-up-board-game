@@ -1,11 +1,15 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
-import { ArrowLeft, Bot, Check, Diamond, Flag, Maximize2, Minimize2, RotateCcw, Star, Users, Volume2, VolumeX, Wifi, FlaskConical } from 'lucide-react';
+import {
+  ArrowLeft, Atom, Bot, Check, Diamond, Flag, FlaskConical, Leaf, Maximize2, Minimize2,
+  RotateCcw, Sparkles, Star, Users, Volume2, VolumeX, Wifi,
+} from 'lucide-react';
 import type { RaceMode } from './race/Race';
 import { triggerHapticImpact } from '../native/mobileBridge';
 import { soundEngine } from '../lib/soundEngine';
 import { REWARD_POINTS } from '../game/boardThemes';
 import { ISLANDS, SUMMIT, activate, climbAfterSuccess, freshClimb, loadExpedition, saveExpedition, type Climb, type Island } from './ascent';
 import { GameContext } from './Stage';
+import { SpaceBackdrop } from './SpaceBackdrop';
 import { PHYSICS, Physics } from './Physics';
 import { CHEMISTRY, Chemistry } from './Chemistry';
 import { BIOLOGY, Biology } from './Biology';
@@ -21,10 +25,22 @@ const MODES = [
 ] as const;
 
 const WORLDS = {
-  physics: { title: 'Sky Launcher', subject: 'Physics', puzzles: PHYSICS, Scene: Physics },
-  chemistry: { title: 'Crystal Lift', subject: 'Chemistry', puzzles: CHEMISTRY, Scene: Chemistry },
-  biology: { title: 'Fern Hollow', subject: 'Biology', puzzles: BIOLOGY, Scene: Biology },
-  optics: { title: 'Cloud Beacon', subject: 'Optics', puzzles: OPTICS, Scene: Optics },
+  physics: {
+    title: 'Sky Launcher', subject: 'Physics', puzzles: PHYSICS, Scene: Physics, Icon: Atom,
+    links: 'Ballistic arcs · Bungee · Winch',
+  },
+  chemistry: {
+    title: 'Crystal Lift', subject: 'Chemistry', puzzles: CHEMISTRY, Scene: Chemistry, Icon: FlaskConical,
+    links: 'Crystal stairs · Gas pipe · Lift gantry',
+  },
+  biology: {
+    title: 'Fern Hollow', subject: 'Biology', puzzles: BIOLOGY, Scene: Biology, Icon: Leaf,
+    links: 'Bio-canopy · Double-helix arch',
+  },
+  optics: {
+    title: 'Cloud Beacon', subject: 'Optics', puzzles: OPTICS, Scene: Optics, Icon: Sparkles,
+    links: 'Photonic bridge · Prismatic stairs',
+  },
 };
 
 type Props = {
@@ -184,6 +200,7 @@ export default function ScienceAscent({ muted, toggleMute, onLeave, grantPoints,
     </Suspense>;
   }
   return <div className="sa-root" id="science-ascent" ref={root}>
+    <SpaceBackdrop palette={current ?? 'atlas'} reduced={reduced} />
     <header className="sa-header">
       <button className="sa-icon" aria-label={current ? 'Back to islands' : 'Back to main menu'} onClick={back}>
         <ArrowLeft size={21} />
@@ -191,7 +208,7 @@ export default function ScienceAscent({ muted, toggleMute, onLeave, grantPoints,
       {world && climb ? <div className="sa-location">
         <span className="sa-label">{world.subject} · Level {climb.level} / {SUMMIT}</span>
         <h1>{world.title}</h1>
-      </div> : <span className="sa-label sa-mode">Floating islands</span>}
+      </div> : <span className="sa-label sa-mode">Orbital Science Courses</span>}
       <div className="sa-tools">
         <span aria-label={points + ' points'} className="sa-score"><Diamond size={16} />{points}</span>
         {current && !gain && <button className="sa-icon" aria-label="Reset this puzzle" onClick={() => play(current)}>
@@ -215,29 +232,36 @@ export default function ScienceAscent({ muted, toggleMute, onLeave, grantPoints,
     <main className="sa-atlas sa-atlas-select">
       <div className="sa-title">
         <h1 tabIndex={-1}>Science <em>Ascent</em></h1>
-        <p>{mode === 'practice' ? 'Practise the original puzzles at your own pace.' :
-          mode === 'online' ? 'Choose an island to host or enter a race code.' :
-          mode === 'pass' ? 'Two players, one device. Take turns racing to the summit.' :
-          'Race the bot through seven linked stages. First to the summit wins.'}</p>
+        <p>{mode === 'practice' ? 'Practise the interactive apparatus puzzles at your own pace.' :
+          mode === 'online' ? 'Choose a course to host or enter a race code.' :
+          mode === 'pass' ? 'Two players, one device. Race diagonally to the golden summit.' :
+          'Race the bot across four linked orbital stages. First to L4 wins.'}</p>
       </div>
       <div className="sa-mode-switch" role="group" aria-label="Game mode">
         {MODES.map(({id,label,Icon}) => <button key={id} type="button" id={'sa-mode-'+id}
-          aria-pressed={mode === id} onClick={() => setMode(id)}><Icon size={18}/>{label}</button>)}
+          aria-pressed={mode === id} onClick={() => setMode(id)}><Icon size={17}/>{label}</button>)}
       </div>
       <div className="sa-islands">
         {ISLANDS.map(id => {
           const { level, summits } = progress[id];
           const done = level === SUMMIT;
-          return <button key={id} id={'island-' + id} className="sa-island" onClick={() => play(id)}>
-            <span className={'sa-sprite sprite-' + id} aria-hidden="true" />
+          const WorldIcon = WORLDS[id].Icon;
+          return <button key={id} id={'island-' + id} className={'sa-island sa-card-' + id} onClick={() => play(id)}>
+            <span className="sa-card-art" aria-hidden="true">
+              <span className="sa-card-steps">
+                <i /><i /><i /><i /><i />
+              </span>
+              <span className="sa-card-emblem"><WorldIcon size={28} /></span>
+            </span>
             <span className="sa-island-name">
               <span className="sa-label">{WORLDS[id].subject}</span>
               <strong>{WORLDS[id].title}</strong>
+              <span className="sa-card-links">{WORLDS[id].links}</span>
               <span className="sa-island-level">{mode !== 'practice' ?
-                <><Flag size={12} />{mode === 'online' ? 'Host or join' : 'Race in 3D'}</> : done ? <><Check size={15} />Replay island</> :
+                <><Flag size={12} />{mode === 'online' ? 'Host or join' : 'Race in 3D'}</> : done ? <><Check size={15} />Replay course</> :
                 level > 0 ? `Resume · ${level}/${SUMMIT}` : <><Flag size={12} />Start climb</>}</span>
             </span>
-            {mode === 'practice' && !!summits && <Star className="sa-star" size={25} fill="currentColor" />}
+            {mode === 'practice' && !!summits && <Star className="sa-star" size={22} fill="currentColor" />}
           </button>;
         })}
       </div>

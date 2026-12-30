@@ -7,7 +7,7 @@ export const POWERS = {
   gust: { name: 'Gust', cost: 2, detail: 'Blow your rival down one tier.' },
   ice: { name: 'Freeze', cost: 2, detail: 'Your rival must spend their next turn thawing, even if correct.' },
   shield: { name: 'Shield', cost: 1, detail: 'Block the next Gust or Freeze.' },
-  fire: { name: 'Fire', cost: 3, detail: 'Climb two tiers on this and every future correct answer.' },
+  fire: { name: 'Fire', cost: 2, detail: 'Climb two tiers on this and every future correct answer.' },
 } as const;
 export const MAX_CHARGE = 3;
 export type RaceAction = { answer: number; power: Power | null };

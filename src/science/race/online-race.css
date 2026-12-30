@@ -1,5 +1,5 @@
 .sa-room {
-  width: min(100%, 460px);
+  width: min(calc(100% - 2rem), 460px);
   margin: auto;
   display: grid;
   justify-items: stretch;
@@ -7,9 +7,14 @@
   padding: clamp(1rem, 4vw, 2rem);
   text-align: center;
   border-radius: 24px;
-  background: linear-gradient(150deg, #133747f5, #04131efa);
-  border: 1px solid var(--edge);
-  box-shadow: 0 20px 50px #02111760;
+  background: linear-gradient(155deg, rgba(11, 21, 36, 0.88), rgba(4, 10, 20, 0.94));
+  border: 1px solid rgba(116, 232, 234, 0.28);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.58);
+}
+.race-root > .sa-header {
+  padding: max(10px, var(--safe-top-pad)) max(14px, var(--safe-right-pad)) 0 max(14px, var(--safe-left-pad));
 }
 .sa-room > svg { justify-self: center; color: var(--aqua) }
 .sa-room h1 { font: 620 clamp(1.65rem, 5vw, 2.2rem)/1.1 var(--display) }
