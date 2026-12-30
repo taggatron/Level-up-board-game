@@ -1,5 +1,19 @@
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import { activate, climbAfterSuccess, freshClimb, ISLANDS, SUMMIT } from '../src/science/ascent.ts';
+import { challengeFor } from '../src/science/race/courses.ts';
+import {
+  bungeeAnchorPoint, courseLinks, createCourseLink, createIsland, createMaterialSet, deckClusterIds,
+  isPhysicalLink, linkEndpoints, linkFrame, linkKind, linkSurfacePoint, tierPosition,
+} from '../src/science/race/models.ts';
+import {
+  COUNTER_DOCK_OFFSET, createCounterCore, createCounterOverlays,
+  createSummitCelebration, minFrameIntervalMs,
+} from '../src/science/race/scene.ts';
+import {
+  botAction, canArm, isRaceState, MAX_CHARGE, newRace, puzzleAt, resolveRace,
+  type Power, type RaceState,
+} from '../src/science/race/raceEngine.ts';
 import {
   ALL_BONUSES,
   applyBonusEffect,
@@ -320,6 +334,432 @@ test('Slingshot fires once, Cell Division charges and Perfect Reflection require
   const retry = climbAfterSuccess('optics', { ...start, missed: true });
   assert.equal(retry.level, 2);
   assert.equal(climbAfterSuccess('optics', retry).level, 4);
+});
+
+function solveRaceTurn(state: RaceState, power: Power | null = null): RaceState {
+  const q = puzzleAt(state, state.turn, state.board[state.turn]);
+  return resolveRace(state, { answer: q.answer, power });
+}
+
+test('All four race courses have seven distinct stages and three playable variants', () => {
+  assert.equal(ISLANDS.length, 4);
+  assert.equal(SUMMIT, 7);
+  for (const island of ISLANDS) {
+    const variants = new Set<string>();
+    for (const variant of [0, 1, 2]) {
+      const start = newRace(island, variant);
+      const course = Array.from({ length: SUMMIT }, (_, tier) => challengeFor(island, tier, variant));
+      assert.equal(new Set(course.map(q => q.title)).size, SUMMIT);
+      variants.add(JSON.stringify(course));
+      course.forEach((q, tier) => {
+        assert.deepEqual(puzzleAt(start, 0, tier), q);
+        assert.deepEqual(puzzleAt(start, 1, tier), challengeFor(island, tier, (variant + 1) % 3));
+        assert.ok([q.prompt, q.hint, q.explanation, q.action].every(text => text.trim()));
+        if (q.choices) {
+          assert.equal(q.choices.length, 3);
+          assert.equal(new Set(q.choices).size, 3);
+          assert.ok(Number.isInteger(q.answer) && q.choices[q.answer]);
+        } else {
+          assert.ok(q.unit && q.step! > 0);
+          for (const value of [q.initial!, q.answer]) {
+            assert.ok(value >= q.min! && value <= q.max!);
+            assert.ok(Number.isInteger((value - q.min!) / q.step!));
+          }
+          assert.notEqual(q.initial, q.answer);
+        }
+      });
+    }
+    assert.equal(variants.size, 3);
+  }
+});
+
+test('Either seat can win each race, misses pass the turn and the summit ends play', () => {
+  for (const island of ISLANDS) for (const variant of [0, 1, 2]) for (const winner of [0, 1] as const) {
+    let state = newRace(island, variant);
+    assert.ok(isRaceState(state));
+    if (winner === 1) state = resolveRace(state, botAction(state, () => .99));
+    for (let tier = 0; tier < SUMMIT; tier++) {
+      assert.equal(state.turn, winner);
+      assert.deepEqual(state.board, [tier, tier]);
+      const miss = resolveRace(state, botAction(state, () => .99));
+      assert.equal(miss.last?.correct, false);
+      assert.deepEqual(miss.board, state.board);
+      assert.deepEqual(miss.energy, state.energy);
+      assert.equal(miss.turn, 1 - winner);
+      assert.ok(isRaceState(miss));
+      state = solveRaceTurn(state);
+      assert.ok(isRaceState(state));
+      assert.equal(state.board[winner], tier + 1);
+      assert.equal(state.energy[winner], Math.min(tier + 1, MAX_CHARGE));
+      if (tier + 1 < SUMMIT) {
+        assert.equal(state.winner, null);
+        state = solveRaceTurn(state);
+      }
+    }
+    assert.equal(state.winner, winner);
+    assert.equal(state.turn, winner);
+    assert.equal(state.turnCount, 2 * SUMMIT - 1 + winner);
+    assert.equal(resolveRace(state, { answer: 0, power: null }), state);
+    assert.equal(canArm(state, 'gust'), false);
+  }
+});
+
+test('Race powers need charge and a correct answer, and the bot can spend charge on Gust', () => {
+  let state = newRace('physics');
+  assert.equal(solveRaceTurn(state, 'shield'), state);
+  for (let i = 0; i < 4; i++) state = solveRaceTurn(state);
+  const miss = resolveRace(state, { ...botAction(state, () => .99), power: 'ice' });
+  assert.deepEqual(miss.energy, [2, 2]);
+  assert.deepEqual(miss.frozen, [false, false]);
+  const bot = botAction(miss, () => 0);
+  assert.equal(bot.power, 'gust');
+  const gust = resolveRace(miss, bot);
+  assert.deepEqual(gust.board, [1, 3]);
+  assert.deepEqual(gust.energy, [2, 1]);
+  assert.deepEqual(miss.board, [2, 2]);
+  assert.equal(canArm({ ...miss, board: [0, 2] }, 'gust'), false);
+});
+
+test('Freeze consumes one climb and Shield absorbs one Gust or Freeze', () => {
+  let state = newRace('biology');
+  for (let i = 0; i < 4; i++) state = solveRaceTurn(state);
+  const frozen = solveRaceTurn(state, 'ice');
+  assert.deepEqual(frozen.frozen, [false, true]);
+  assert.equal(solveRaceTurn(frozen, 'shield'), frozen);
+  const thawed = solveRaceTurn(frozen);
+  assert.equal(thawed.last?.thawed, true);
+  assert.deepEqual(thawed.board, [3, 2]);
+  assert.deepEqual(thawed.frozen, [false, false]);
+  assert.deepEqual(solveRaceTurn(solveRaceTurn(thawed)).board, [4, 3]);
+  const shielded = solveRaceTurn(state, 'shield');
+  assert.deepEqual(shielded.shield, [true, false]);
+  for (const attack of ['gust', 'ice'] as const) {
+    const blocked = solveRaceTurn(shielded, attack);
+    assert.equal(blocked.last?.blocked, true);
+    assert.deepEqual(blocked.shield, [false, false]);
+    assert.deepEqual(blocked.frozen, [false, false]);
+    assert.deepEqual(blocked.board, [3, 3]);
+    assert.deepEqual(blocked.energy, [2, 1]);
+  }
+});
+
+test('Fire needs three charges and a correct chemistry answer, and only boosts its owner', () => {
+  let state = newRace('chemistry');
+  for (let i = 0; i < 4; i++) state = solveRaceTurn(state);
+  assert.equal(canArm(state, 'fire'), false);
+  state = solveRaceTurn(solveRaceTurn(state));
+  assert.equal(canArm({ ...state, island: 'physics' }, 'fire'), false);
+  assert.equal(canArm({ ...state, board: [SUMMIT - 1, 3] }, 'fire'), false);
+  const miss = resolveRace(state, { ...botAction(state, () => .99), power: 'fire' });
+  assert.deepEqual(miss.burning, [false, false]);
+  assert.deepEqual(miss.energy, [3, 3]);
+  assert.ok(isRaceState(miss));
+  const bot = botAction(miss, () => 0);
+  assert.equal(bot.power, 'fire');
+  const lit = resolveRace(miss, bot);
+  assert.deepEqual(lit.burning, [false, true]);
+  assert.deepEqual(lit.board, [3, 5]);
+  assert.deepEqual(lit.energy, [3, 1]);
+  assert.ok(isRaceState(lit));
+  assert.equal(isRaceState({ ...lit, island: 'biology' }), false);
+  assert.equal(isRaceState({ ...lit, burning: [false, false] }), false);
+  const frozen = solveRaceTurn(lit, 'ice');
+  const thawed = solveRaceTurn(frozen);
+  assert.deepEqual(thawed.board, [4, 5]);
+  assert.deepEqual(thawed.burning, [false, true]);
+  const next = solveRaceTurn(thawed);
+  assert.equal(canArm({ ...next, energy: [3, 3] }, 'fire'), false);
+  const won = solveRaceTurn(next);
+  assert.deepEqual(won.board, [5, SUMMIT]);
+  assert.equal(won.winner, 1);
+  assert.ok(isRaceState(won));
+});
+
+test('Fire survives misses, leaves opposing shields intact and caps climbs at the summit', () => {
+  let race = newRace('chemistry', 2);
+  for (let i = 0; i < 7; i++) race = solveRaceTurn(race);
+  race = solveRaceTurn(race, 'shield');
+  const lit = solveRaceTurn(race, 'fire');
+  assert.deepEqual(lit.shield, [false, true]);
+  assert.deepEqual(lit.board, [6, 4]);
+  const next = solveRaceTurn(lit);
+  const miss = resolveRace(next, botAction(next, () => .99));
+  assert.deepEqual(miss.burning, [true, false]);
+  assert.deepEqual(miss.board, [6, 5]);
+  const won = solveRaceTurn(solveRaceTurn(miss));
+  assert.deepEqual(won.board, [SUMMIT, 6]);
+  assert.equal(won.winner, 0);
+  assert.ok(isRaceState(won));
+});
+
+test('Invalid race inputs leave the turn untouched and invalid shared indices are rejected', () => {
+  for (const island of ['physics', 'chemistry'] as const) {
+    const race = newRace(island);
+    for (const answer of [-1, .5, 999, NaN, Infinity]) {
+      assert.equal(resolveRace(race, { answer, power: null }), race);
+    }
+    assert.equal(isRaceState({ ...race, variant: 3 }), false);
+    assert.equal(isRaceState({ ...race, burning: [false, 1] }), false);
+    assert.equal(isRaceState({ ...race, board: [SUMMIT + 1, 0] }), false);
+    assert.equal(isRaceState({ ...race, energy: [0, MAX_CHARGE + 1] }), false);
+    assert.equal(isRaceState({ ...solveRaceTurn(race), last: null }), false);
+  }
+});
+
+test('3D race courses link all non-projectile tiers physically and reserve open gaps strictly for projectile transfers', () => {
+  const mats = createMaterialSet(true);
+  const mobileMats = createMaterialSet(false);
+  assert.ok(mats.glass instanceof THREE.MeshPhysicalMaterial, 'High-tier glass should use MeshPhysicalMaterial clearcoat');
+  assert.ok(
+    mobileMats.glass instanceof THREE.MeshStandardMaterial && !(mobileMats.glass instanceof THREE.MeshPhysicalMaterial),
+    'Mobile-tier glass should avoid expensive MeshPhysicalMaterial clearcoat',
+  );
+  let physicalCount = 0;
+  let projectileCount = 0;
+
+  for (const island of ISLANDS) {
+    const links = courseLinks(island);
+    assert.equal(links.length, SUMMIT, `${island} must define ${SUMMIT} tier transitions`);
+    // Boundary safety checks
+    assert.equal(isPhysicalLink(island, -1), false);
+    assert.equal(isPhysicalLink(island, SUMMIT), false);
+    assert.equal(createCourseLink(island, -1, mats), null);
+    assert.equal(createCourseLink(island, SUMMIT, mats), null);
+
+    const clusters = deckClusterIds(island);
+    assert.equal(clusters.length, SUMMIT + 1);
+    if (island === 'physics') {
+      assert.deepEqual(clusters, [0, 1, 2, 2, 2, 2, 2, 2]);
+    } else {
+      assert.deepEqual(clusters, [0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    for (let tier = 0; tier <= SUMMIT; tier++) {
+      const deck = createIsland(island, tier, tier % 2 ? mobileMats : mats);
+      let meshCount = 0;
+      deck.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          meshCount++;
+          const pos = obj.geometry.getAttribute('position');
+          assert.ok(pos && pos.count > 0);
+          for (let i = 0; i < pos.count; i++) {
+            assert.ok(Number.isFinite(pos.getX(i)) && Number.isFinite(pos.getY(i)) && Number.isFinite(pos.getZ(i)));
+          }
+        }
+      });
+      assert.ok(meshCount >= 2, `${island} tier ${tier} should produce multi-finish meshes`);
+    }
+
+    for (let tier = 0; tier < SUMMIT; tier++) {
+      const kind = linkKind(island, tier);
+      const expectProjectile = island === 'physics' && (tier === 0 || tier === 1);
+      assert.equal(kind === 'projectile', expectProjectile, `${island} ${tier}->${tier + 1} projectile classification`);
+      assert.equal(isPhysicalLink(island, tier), !expectProjectile);
+
+      const group = createCourseLink(island, tier, mats);
+      if (expectProjectile) {
+        projectileCount++;
+        assert.equal(group, null, `Projectile transition ${island} ${tier}->${tier + 1} must not have a physical bridge`);
+        continue;
+      }
+
+      physicalCount++;
+      assert.ok(group instanceof THREE.Group, `Physical transition ${island} ${tier}->${tier + 1} must build a 3D group`);
+      group.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(group);
+      assert.ok(!box.isEmpty(), `Physical link ${island} ${tier}->${tier + 1} must have non-empty bounds`);
+      for (const coord of [...box.min.toArray(), ...box.max.toArray()]) {
+        assert.ok(Number.isFinite(coord), `Physical link ${island} ${tier}->${tier + 1} bounds must be finite`);
+      }
+
+      const { start, end } = linkEndpoints(tier);
+      const frame = linkFrame(tier);
+      const lowerCenter = tierPosition(tier);
+      const upperCenter = tierPosition(tier + 1);
+      assert.ok(box.min.y <= lowerCenter.y + 0.05, `${island} ${tier}->${tier + 1} must reach lower deck`);
+      assert.ok(box.max.y >= upperCenter.y + 0.1, `${island} ${tier}->${tier + 1} must reach upper deck`);
+      assert.ok(Math.cos(frame.frontYaw) > 0.5, `${island} ${tier}->${tier + 1} frontYaw must orient counters toward camera`);
+      assert.ok(frame.pitch > 0.4 && frame.pitch < 0.70, `${island} ${tier}->${tier + 1} incline must stay moderate (< 40 deg)`);
+
+      // Verify both lateral corners (±0.39) of the bridge seat strictly inside the elliptical rims (rx=1.58, rz=1.13)
+      const dx = end.x - start.x, dz = end.z - start.z;
+      const len = Math.hypot(dx, dz);
+      const px = -dz / len, pz = dx / len;
+      for (const lateral of [-0.39, 0.39]) {
+        const sx = (start.x - lowerCenter.x) + lateral * px;
+        const sz = (start.z - lowerCenter.z) + lateral * pz;
+        const ex = (end.x - upperCenter.x) + lateral * px;
+        const ez = (end.z - upperCenter.z) + lateral * pz;
+        const startRatio = (sx / 1.58) ** 2 + (sz / 1.13) ** 2;
+        const endRatio = (ex / 1.58) ** 2 + (ez / 1.13) ** 2;
+        assert.ok(startRatio < 1.0, `${island} ${tier}->${tier + 1} start corner (${lateral}) overhangs lower rim: ${startRatio.toFixed(3)}`);
+        assert.ok(endRatio < 1.0, `${island} ${tier}->${tier + 1} end corner (${lateral}) overhangs upper rim: ${endRatio.toFixed(3)}`);
+      }
+
+      // Verify endpoints stay clear of both counter landing pads (±0.48, +0.54, radius 0.30)
+      for (const padX of [-0.48, 0.48]) {
+        const startDist = Math.hypot((start.x - lowerCenter.x) - padX, (start.z - lowerCenter.z) - 0.54);
+        const endDist = Math.hypot((end.x - upperCenter.x) - padX, (end.z - upperCenter.z) - 0.54);
+        assert.ok(startDist > 0.65, `Start landing on ${island} tier ${tier} must clear counter pads`);
+        assert.ok(endDist > 0.65, `End landing on ${island} tier ${tier + 1} must clear counter pads`);
+      }
+
+      // Verify high-clearance structures and exact bungee anchor seating
+      if (kind === 'bungee_cable') {
+        const anchor = bungeeAnchorPoint(tier);
+        assert.ok(anchor.y >= upperCenter.y + 0.98, 'Bungee anchor crossbar must clear tall counters + shield/fire');
+        assert.ok(box.containsPoint(anchor), 'bungeeAnchorPoint must sit inside the physical bungee_cable mesh bounds');
+      }
+      if (kind === 'lift_gantry') {
+        const midY = (lowerCenter.y + upperCenter.y) / 2;
+        assert.ok(box.max.y >= midY + 1.28, 'Chemistry lift_gantry overhead arch must clear tall counters + Shield/Frozen');
+      }
+
+      // Verify linkSurfacePoint continuity and clamping
+      const p0 = linkSurfacePoint(island, tier, 0);
+      const pMid = linkSurfacePoint(island, tier, 0.5);
+      const p1 = linkSurfacePoint(island, tier, 1);
+      assert.deepEqual(linkSurfacePoint(island, tier, -5).toArray(), p0.toArray());
+      assert.deepEqual(linkSurfacePoint(island, tier, 5).toArray(), p1.toArray());
+      assert.ok(Math.hypot(p0.x - start.x, p0.z - start.z) < 1e-6);
+      assert.ok(Math.hypot(p1.x - end.x, p1.z - end.z) < 1e-6);
+      assert.ok(pMid.y > Math.min(p0.y, p1.y) - 0.2 && pMid.y < Math.max(p0.y, p1.y) + 0.2);
+    }
+  }
+
+  assert.equal(projectileCount, 2, 'Exactly the 2 Physics projectile stages should remain open-sky gaps');
+  assert.equal(physicalCount, 26, 'All 26 non-projectile transitions across the 4 courses should be physically linked');
+  Object.values(mats).forEach((m) => m.dispose());
+  Object.values(mobileMats).forEach((m) => m.dispose());
+});
+
+test('3D race counters ground flush on landing docks, overlays fit cleanly, summit celebration clears trophy rim, and medium tier runs unthrottled', () => {
+  assert.equal(COUNTER_DOCK_OFFSET.y, 0.006, 'Counters must anchor at landing dock top y=0.006');
+  assert.equal(COUNTER_DOCK_OFFSET.z, 0.54, 'Counters must align with landing dock center z=0.54');
+
+  for (const useClearcoat of [true, false]) {
+    for (const seat of [0, 1] as const) {
+      const core = createCounterCore(seat, useClearcoat);
+      const { bubble, shell } = createCounterOverlays(seat, useClearcoat);
+      core.updateMatrixWorld(true);
+      bubble.updateMatrixWorld(true);
+      shell.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(core);
+      const bBox = new THREE.Box3().setFromObject(bubble);
+      const sBox = new THREE.Box3().setFromObject(shell);
+      const worldBottomY = COUNTER_DOCK_OFFSET.y + box.min.y;
+      assert.ok(
+        worldBottomY >= 0.006 && worldBottomY <= 0.012,
+        `Seat ${seat} bottom must rest flush on landing dock (0.006..0.012), got ${worldBottomY.toFixed(4)}`,
+      );
+      // Shield & Frozen overlays must stay strictly above the floating deck bottom (-0.196)
+      assert.ok(
+        COUNTER_DOCK_OFFSET.y + bBox.min.y > -0.19,
+        `Seat ${seat} Shield bubble must not poke beneath deck bottom (-0.196), got ${(COUNTER_DOCK_OFFSET.y + bBox.min.y).toFixed(4)}`,
+      );
+      assert.ok(
+        COUNTER_DOCK_OFFSET.y + sBox.min.y > -0.19,
+        `Seat ${seat} Frozen shell must not poke beneath deck bottom (-0.196), got ${(COUNTER_DOCK_OFFSET.y + sBox.min.y).toFixed(4)}`,
+      );
+      // Shield ellipsoid must enclose 100% of counter core vertices at any yaw angle
+      const rx = seat ? 0.54 : 0.49;
+      const ry = rx * (seat ? 0.87 : 0.68);
+      const cy = bubble.position.y;
+      const v = new THREE.Vector3();
+      core.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          const pos = o.geometry.getAttribute('position');
+          for (let i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+            const norm = (v.x * v.x + v.z * v.z) / (rx * rx) + ((v.y - cy) ** 2) / (ry * ry);
+            assert.ok(norm < 1.0, `Seat ${seat} core vertex pokes outside Shield bubble (norm=${norm.toFixed(4)})`);
+          }
+        }
+      });
+
+      if (seat === 1) {
+        const front = core.getObjectByName('red-emblem-front');
+        const back = core.getObjectByName('red-emblem-back');
+        assert.ok(front instanceof THREE.Mesh, 'Red counter must include front triangle emblem');
+        assert.ok(back instanceof THREE.Mesh, 'Red counter must include back triangle emblem');
+        const frontBox = new THREE.Box3().setFromObject(front);
+        const backBox = new THREE.Box3().setFromObject(back);
+        // Wedge front/back faces sit at z = ±0.165; emblems embed inside and sit <= 0.005 proud (zero floating gap)
+        assert.ok(frontBox.min.z < 0.165 && frontBox.max.z > 0.165 && frontBox.max.z <= 0.170,
+          `Red front emblem must seat flush into +0.165 face, got [${frontBox.min.z.toFixed(4)}, ${frontBox.max.z.toFixed(4)}]`);
+        assert.ok(backBox.max.z > -0.165 && backBox.min.z < -0.165 && backBox.min.z >= -0.170,
+          `Red back emblem must seat flush into -0.165 face, got [${backBox.min.z.toFixed(4)}, ${backBox.max.z.toFixed(4)}]`);
+      }
+
+      const geos = new Set<THREE.BufferGeometry>();
+      const mats = new Set<THREE.Material>();
+      for (const obj of [core, bubble, shell]) {
+        obj.traverse((o) => {
+          if (o instanceof THREE.Mesh) {
+            geos.add(o.geometry);
+            if (Array.isArray(o.material)) o.material.forEach((m) => mats.add(m));
+            else mats.add(o.material);
+          }
+        });
+      }
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    }
+  }
+
+  // Summit celebration: zero dynamic lights, clears trophy chalice rim (1.247) & flagpole (0.947)
+  for (const lowTier of [false, true]) {
+    const cel = createSummitCelebration(lowTier);
+    assert.equal(cel.root.visible, false, 'Celebration should start hidden before victory');
+    cel.root.visible = true;
+    let lights = 0;
+    cel.root.traverse((o) => { if ((o as THREE.Light).isLight) lights++; });
+    assert.equal(lights, 0, 'Summit celebration must add zero dynamic lights');
+    const v = new THREE.Vector3();
+    for (const winner of [0, 1] as const) {
+      cel.setWinner(winner);
+      for (const reduced of [false, true]) {
+        for (let step = 0; step <= 16; step++) {
+          const t = (step / 16) * Math.PI * 2;
+          cel.update(t, 0.85 + step * 0.1, reduced);
+          cel.root.updateWorldMatrix(true, true);
+          cel.root.children[0].traverse((o) => {
+            if (o instanceof THREE.Mesh) {
+              const pos = o.geometry.getAttribute('position');
+              for (let k = 0; k < pos.count; k++) {
+                v.fromBufferAttribute(pos, k).applyMatrix4(o.matrixWorld);
+                assert.ok(v.y > 1.247, `Orbital ring vertex (${v.y.toFixed(4)}) must clear trophy rim (1.247)`);
+                assert.ok(Math.hypot(v.x, v.z + 0.35) < 0.90, 'Orbital rings must clear summit flagpole (0.947)');
+              }
+            }
+          });
+          const burst = cel.root.children[1] as THREE.Mesh;
+          const bPos = burst.geometry.getAttribute('position');
+          for (let k = 0; k < bPos.count; k++) {
+            v.fromBufferAttribute(bPos, k).applyMatrix4(burst.matrixWorld);
+            assert.ok(v.y > 1.247, `Burst ring vertex (${v.y.toFixed(4)}) must clear trophy rim (1.247)`);
+            assert.ok(Math.hypot(v.x, v.z + 0.35) < 0.90, 'Burst ring must clear summit flagpole (0.947)');
+          }
+        }
+      }
+    }
+    const cGeos = new Set<THREE.BufferGeometry>();
+    const cMats = new Set<THREE.Material>();
+    cel.root.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        cGeos.add(o.geometry);
+        if (Array.isArray(o.material)) o.material.forEach((m) => cMats.add(m));
+        else cMats.add(o.material);
+      }
+    });
+    cel.fountain.dispose();
+    cGeos.forEach((g) => g.dispose());
+    cMats.forEach((m) => m.dispose());
+  }
+
+  assert.equal(minFrameIntervalMs('high'), 0, 'High tier should run at native rAF cadence (0ms throttle)');
+  assert.equal(minFrameIntervalMs('medium'), 0, 'Medium mobile tier should run at native 60/90/120Hz cadence (0ms throttle)');
+  assert.ok(minFrameIntervalMs('low') >= 31, 'Low tier should keep 30 FPS battery/thermal throttle');
 });
 
 console.log(`\nGame engine unit tests: ${passed} passed, 0 failed.`);

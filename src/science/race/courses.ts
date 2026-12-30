@@ -7,6 +7,7 @@ export type Challenge = {
   explanation: string;
   answer: number;
   choices?: string[];
+  preview?: number[];
   unit?: string;
   min?: number;
   max?: number;
@@ -18,7 +19,7 @@ export type Challenge = {
 };
 
 type Brief = Pick<Challenge, 'title' | 'prompt' | 'evidence' | 'hint' | 'action'>;
-type Option = [label: string, feedback: string];
+type Option = [label: string, feedback: string, preview?: number];
 
 // Keep each observation on the instrument so a boost can skip a tier without
 // taking away information needed for the next calculation.
@@ -35,6 +36,7 @@ function pick(card: Brief, trial: number, correct: Option, a: Option, b: Option)
   options.splice(answer, 0, correct);
   return {
     ...card, answer, choices: options.map(([label]) => label),
+    preview: options.map(([, , preview], i) => preview ?? i / (options.length-1)),
     explanation: correct[1], wrong: options.map(([, feedback]) => feedback),
   };
 }
@@ -112,9 +114,9 @@ function biology(trial: number): Challenge[] {
   const low = [1, 2, 3][trial];
   const mid = [3, 6, 3][trial];
   const patterns: Option[] = [
-    ['Rises at both steps', 'Compare each mean with the one before it. Both changes would need to be increases.'],
-    ['Rises then levels off', 'A final plateau requires the middle and highest means to match.'],
-    ['Only rises at the end', 'An initial plateau requires the lowest and middle means to match.'],
+    ['Rises at both steps', 'Compare each mean with the one before it. Both changes would need to be increases.', .5],
+    ['Rises then levels off', 'A final plateau requires the middle and highest means to match.', 1],
+    ['Only rises at the end', 'An initial plateau requires the lowest and middle means to match.', 0],
   ];
   const conclusions = [
     'Mean starch rose each time we increased the light in this trial.',
@@ -173,7 +175,7 @@ function biology(trial: number): Challenge[] {
       evidence: `Light units ${dim} → ${middle} → ${bright} · Mean starch in mg/g ${low} → ${mid} → ${mean}`,
       prompt: 'How did mean starch change as light intensity increased in this trial?',
       hint: 'Read from low light to high light and compare both pairs of neighbouring values.',
-    }, trial + 1, [patterns[trial][0], conclusions[trial]], patterns[(trial + 1) % 3], patterns[(trial + 2) % 3]),
+    }, trial + 1, [patterns[trial][0], conclusions[trial], patterns[trial][2]], patterns[(trial + 1) % 3], patterns[(trial + 2) % 3]),
   ];
 }
 
@@ -210,9 +212,9 @@ function chemistry(trial: number): Challenge[] {
       prompt: `Which form should deliver the same ${lost} g of CO₂ fastest?`,
       hint: 'More exposed surface gives the acid more places to react at once.',
     }, trial + 2,
-    ['Fine powder', 'Smaller particles expose more surface. They change the rate while the final yield stays the same.'],
-    ['One solid lump', 'A lump hides most of its material inside, leaving little surface for the acid.'],
-    ['Coarse chips', 'Chips expose more surface than a lump. Smaller particles expose even more.']),
+    ['Fine powder', 'Smaller particles expose more surface. They change the rate while the final yield stays the same.', 1],
+    ['One solid lump', 'A lump hides most of its material inside, leaving little surface for the acid.', 0],
+    ['Coarse chips', 'Chips expose more surface than a lump. Smaller particles expose even more.', .5]),
     dial({
       title: 'Gas collector', action: 'Set volume',
       evidence: `Collected CO₂ mass ${lost} g · Model gas density 2 g per litre`,

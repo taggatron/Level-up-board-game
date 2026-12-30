@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
-import { ArrowLeft, ArrowRight, Bot, ChevronRight, Flag, Focus, Lightbulb, Map, Minus, Plus, RotateCcw,
+import { ArrowLeft, ArrowRight, Bot, ChevronRight, Flag, Flame, Focus, Lightbulb, Map, Minus, Plus, RotateCcw,
   Shield, Snowflake, Trophy, Volume2, VolumeX, Wind, Zap } from 'lucide-react';
 import { REWARD_POINTS } from '../../game/boardThemes';
 import { soundEngine } from '../../lib/soundEngine';
@@ -25,8 +25,13 @@ type MatchProps = Props & {
 const TITLES = { physics: 'Sky Launcher', biology: 'Fern Hollow', chemistry: 'Crystal Lift', optics: 'Cloud Beacon' };
 const PLAYER = ['Yellow', 'Red'];
 const powers = ['gust', 'ice', 'shield'] as const;
-const icons = { gust: Wind, ice: Snowflake, shield: Shield };
+const chemistryPowers = [...powers,'fire'] as const;
+const icons = { gust: Wind, ice: Snowflake, shield: Shield, fire: Flame };
 const choiceName = (q: Challenge, value: number) => q.choices?.[value] ?? `${value} ${q.unit}`;
+function instrumentSetting(q:Challenge, value:number|null) {
+  if (value===null) return .5;
+  return q.preview?.[value] ?? (value-q.min!)/(q.max!-q.min!);
+}
 
 export default function Race(props: Props) {
   const { mode, island, snapshot } = props;
@@ -77,7 +82,8 @@ function Board({frame}: {frame: BoardFrame}) {
 function Score({state,seat,mode,own}: {state:RaceState;seat:Seat;mode:RaceMode;own?:Seat}) {
   const active = state.turn===seat;
   return <div className={'race-score seat-'+seat} data-active={active}>
-    <span className={'race-chip seat-'+seat}/>
+    <span className="race-avatar"><span className={'race-chip seat-'+seat}/>
+      {state.burning[seat] && <Flame size={15} aria-label="On fire" />}</span>
     <div><strong>{mode==='bot' && seat===1 ? 'Bot' : PLAYER[seat]}{own===seat && ' · You'}</strong>
       <span className="race-charge" aria-label={state.energy[seat]+' energy'}>
         {Array.from({length:MAX_CHARGE},(_,i)=><i key={i} data-lit={i<state.energy[seat]} />)}
@@ -97,13 +103,14 @@ function feedback(state: RaceState, move: RaceMove) {
   return q.explanation;
 }
 
-function resultLine(move: RaceMove) {
+function resultLine(move: RaceMove, state: RaceState) {
   if (move.thawed) return move.correct ? 'Correct · Ice melted' : 'Ice melted · Try again';
   if (!move.correct) return 'Missed · Stay put';
   if (move.blocked) return 'Climbed · Attack blocked';
   if (move.power === 'gust') return 'Climbed · Rival pushed back';
   if (move.power === 'ice') return 'Climbed · Rival frozen';
   if (move.power === 'shield') return 'Climbed · Shield up';
+  if (state.burning[move.actor]) return 'On fire · Up two tiers';
   return 'Correct · Up one tier';
 }
 
@@ -151,7 +158,7 @@ function Match({state, mode, seat, muted, toggleMute, onLeave, submit, restart, 
   const displayValue = review ? last.answer : chosen;
   const min = q.min ?? 0;
   const max = q.max ?? (q.choices!.length-1);
-  const setting = displayValue===null ? .5 : (displayValue-min)/(max-min);
+  const setting = instrumentSetting(q,displayValue);
   const label = mode==='bot' && actor===1 ? 'Bot' : PLAYER[actor];
 
   useEffect(()=>{
@@ -185,7 +192,7 @@ function Match({state, mode, seat, muted, toggleMute, onLeave, submit, restart, 
     snapshot.current=()=>({
       screen:'science_race', mode, island, turn, turnCount, board:state.board, seat,
       phase:won?'finished':botTurn?'bot':review?'result':otherDevice?'watching':interactive?'playing':'sending',
-      energy:state.energy, shield:state.shield, frozen:state.frozen, winner, variant:state.variant,
+      energy:state.energy, shield:state.shield, frozen:state.frozen, burning:state.burning, winner, variant:state.variant,
       tier, summit:SUMMIT, overview, power, last, hint:hint?q.hint:null,
       question:{title:q.title,prompt:q.prompt,evidence:q.evidence,choices:q.choices,value:displayValue,min,max,unit:q.unit},
     });
@@ -207,10 +214,12 @@ function Match({state, mode, seat, muted, toggleMute, onLeave, submit, restart, 
     catch { setWaiting(undefined); setError(true); }
   };
   const botAim = botTurn && botMove ? puzzleAt(state,1,state.board[1]) : null;
-  const frame:BoardFrame={state,overview,setting,reduced,showResult:review,interactive,adjust};
+  const previousTurn = mode==='bot' && last?.actor===1 ? lastHuman.current : null;
+  const boosted = !state.frozen[turn] && (state.burning[turn] || power==='fire');
+  const frame:BoardFrame={state,overview,setting,reduced,showResult:review,interactive,adjust,select,boosted};
   if (botAim && botMove) {
     frame.showResult=false;
-    frame.setting=(botMove.answer-(botAim.min??0))/((botAim.max??2)-(botAim.min??0));
+    frame.setting=instrumentSetting(botAim,botMove.answer);
   }
   return <>
     <header className="race-header">
@@ -231,16 +240,17 @@ function Match({state, mode, seat, muted, toggleMute, onLeave, submit, restart, 
         <button type="button" className="race-view-toggle" aria-pressed={overview} onClick={()=>setOverview(v=>!v)}>
           {overview?<Focus size={16}/>:<Map size={16}/>}{overview?'Follow':'All tiers'}
         </button>
-        <span className="race-orbit">Drag sky to rotate</span>
+        <span className="race-orbit">{code ?? (interactive ? 'Drag island to adjust · Sky to rotate' : 'Drag sky to rotate')}</span>
       </div>
       <main ref={panel} tabIndex={-1} className="race-panel" aria-label="Science race">
         {review ? <>
           <div role="status" className="race-review">
             <span className={'race-kicker seat-'+last.actor}><span className={'race-chip seat-'+last.actor}/>{label} · {q.title}</span>
-            <h2>{won?<><Trophy size={25}/>{label} wins!</>:resultLine(last)}</h2>
-            {mode==='bot' && last.actor===1 && lastHuman.current ?
-              <><p>{feedback(state,lastHuman.current)}</p>
-                <p className="race-note">Bot chose {choiceName(q,last.answer)}. {resultLine(last)}.</p></> :
+            <h2>{won?<><Trophy size={25}/>{label} wins!</>:resultLine(last,state)}</h2>
+            {previousTurn ?
+              <><p className="race-note">Bot chose {choiceName(q,last.answer)}.</p>
+                <div className="race-kicker race-own-result seat-0">You · {resultLine(previousTurn,state)}</div>
+                <p>{feedback(state,previousTurn)}</p></> :
               <p>{feedback(state,last)}</p>}
           </div>
           {won ? <>
@@ -274,10 +284,10 @@ function Match({state, mode, seat, muted, toggleMute, onLeave, submit, restart, 
                 </div>
                 {hint && <p className="race-note">{q.hint}</p>}
                 {error && <p role="alert" className="race-note">Move not sent. Check the room connection and try again.</p>}
-                <div className="race-powers" role="group" aria-label="Arm a power for a correct answer">
-                  {powers.map(id=>{
+                <div className="race-powers" data-chem={island==='chemistry'} role="group" aria-label="Arm a power for a correct answer">
+                  {(island==='chemistry'?chemistryPowers:powers).map(id=>{
                     const Icon=icons[id];
-                    return <button key={id} type="button" className="race-power" data-power={id}
+                    return <button key={id} type="button" className="race-power" data-power={id} data-lit={id==='fire' && state.burning[turn]}
                       title={POWERS[id].detail} aria-pressed={power===id} disabled={!canArm(state,id)}
                       onClick={()=>setArmed(power===id?undefined:{id,at:turnCount})}>
                       <Icon size={16}/>{POWERS[id].name}<b>{POWERS[id].cost}<Zap size={11}/></b>
@@ -287,6 +297,7 @@ function Match({state, mode, seat, muted, toggleMute, onLeave, submit, restart, 
                 <p className="race-power-copy" aria-live="polite">{state.frozen[turn] ?
                   'Frozen this turn. Answer to thaw. A correct answer still earns energy.' :
                   power ? 'On success · '+POWERS[power].detail :
+                  state.burning[turn] ? 'On fire! Each correct answer climbs two tiers.' :
                   state.energy[turn]===0 ? 'Earn 1 energy per correct answer to use powers.' :
                   `${state.energy[turn]} energy · Arm a power before you answer.`}</p>
               </fieldset>

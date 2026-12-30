@@ -1,15 +1,38 @@
 import * as T from 'three';
-import type { Island } from '../ascent';
+import { SUMMIT, type Island } from '../ascent';
 
 type P = [number, number, number];
 type Motion = (value: number, effect: number, time: number) => void;
+type SolidFinish = 'matte' | 'satin' | 'metal';
+type Finish = SolidFinish | 'glass' | 'lit';
+
+export type MaterialSet = Record<Finish, T.Material>;
+
+export type LinkKind =
+  | 'projectile'
+  | 'bungee_cable'
+  | 'truss_stairs'
+  | 'conduit_stairs'
+  | 'winch_ramp'
+  | 'crystal_stairs'
+  | 'pipe_stairs'
+  | 'lift_gantry'
+  | 'garden_stairs'
+  | 'hinged_bridge'
+  | 'optical_stairs';
+
+export const TIER_STEP_X = 1.78;
+export const TIER_STEP_Y = 1.23;
+export const TIER_STEP_Z = -2.08;
+
 const pi = Math.PI, tau = 2 * pi;
-const gold = 0xf5a633, brass = 0xaf5b21, glint = 0xffdb77, ivory = 0xffefd2;
-const teal = 0x08727a, ink = 0x153544, aqua = 0x4cf6ee, red = 0xfb4934, pink = 0xff4192;
-const violet = 0xb860ef, green = 0x72bf37, lime = 0xbfe954;
+const gold = 0xf4b644, brass = 0xc57d34, glint = 0xffe28a, ivory = 0xfff0d6;
+const teal = 0x0b7b84, ink = 0x183848, aqua = 0x4cf6ee, red = 0xfb4934, pink = 0xff4192;
+const violet = 0xb860ef, green = 0x5fb638, lime = 0xb7e44f, stone = 0xd9cbb3, copper = 0xf56d3b;
 const up = new T.Vector3(0, 1, 0);
 const v = (p: P) => new T.Vector3(...p);
 const rotation = (axis: P, angle: number) => new T.Quaternion().setFromAxisAngle(v(axis), angle);
+const xTurn = (angle: number) => rotation([1, 0, 0], angle);
 const zTurn = (angle: number) => rotation([0, 0, 1], angle);
 const cube = new T.BoxGeometry();
 const gem = new T.IcosahedronGeometry(1);
@@ -20,77 +43,277 @@ const pipeShape = (sides: number) => {
   return cylinders.get(sides)!;
 };
 
-// Bake transforms and paint into indexed vertex buffers. Each independently
-// moving assembly has one draw call, even with lots of different finishes.
-class Batch {
-  private positions: number[] = [];
-  private normals: number[] = [];
-  private colours: number[] = [];
-  private indices: number[] = [];
+const METAL_TINTS = new Set([gold, brass, glint, copper, 0xff6134]);
+const MATTE_TINTS = new Set([
+  0x2b4353, 0x384855, 0x26313f, 0x48596b, 0x35404a,
+  0x457035, green, lime, 0x4dbb45, 0x9dda35, 0xc5572f, 0xf59853, 0x532c21, stone,
+]);
 
-  shape(geometry: T.BufferGeometry, at: P, scale: P, tint: number, q = new T.Quaternion()) {
+function classifySolid(tint: number): SolidFinish {
+  if (METAL_TINTS.has(tint)) return 'metal';
+  if (MATTE_TINTS.has(tint)) return 'matte';
+  return 'satin';
+}
+
+export function createMaterialSet(useClearcoat = true): MaterialSet {
+  return {
+    matte: new T.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.86, metalness: 0.04, envMapIntensity: 0.52,
+    }),
+    satin: new T.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.36, metalness: 0.12, envMapIntensity: 0.88,
+    }),
+    metal: new T.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.25, metalness: 0.82, envMapIntensity: 1.32,
+    }),
+    glass: useClearcoat
+      ? new T.MeshPhysicalMaterial({
+          vertexColors: true, roughness: 0.12, metalness: 0.04, clearcoat: 1.0, clearcoatRoughness: 0.08,
+          transparent: true, opacity: 0.38, depthWrite: false, envMapIntensity: 1.35,
+        })
+      : new T.MeshStandardMaterial({
+          vertexColors: true, roughness: 0.16, metalness: 0.08,
+          transparent: true, opacity: 0.42, depthWrite: false, envMapIntensity: 1.15,
+        }),
+    lit: new T.MeshBasicMaterial({ vertexColors: true }),
+  };
+}
+
+// Physical link layout per island across the 7 stage transitions (0->1 through 6->7).
+// Open-air gaps are reserved strictly for projectile game-mechanic transfers.
+const COURSE_LINKS: Record<Island, readonly LinkKind[]> = {
+  physics: [
+    'projectile',     // 0 -> 1: Launch rail (ballistic projectile across open sky)
+    'projectile',     // 1 -> 2: Flight gate (horizontal projectile flight across open sky)
+    'bungee_cable',   // 2 -> 3: Bungee line (tensioned brass-pylon suspension cableway)
+    'truss_stairs',   // 3 -> 4: Spring test -> Rest point (brass-truss & cyan-glass skyway)
+    'truss_stairs',   // 4 -> 5: Rest point -> Elastic store (brass-truss & cyan-glass skyway)
+    'conduit_stairs', // 5 -> 6: Elastic store -> Summit winch (truss stairs + tension conduit)
+    'winch_ramp',     // 6 -> 7: Summit winch -> Summit (inclined winch ramp + twin hoist cables)
+  ],
+  chemistry: [
+    'crystal_stairs', // 0 -> 1: Gas source -> Lost mass
+    'pipe_stairs',    // 1 -> 2: Lost mass -> Faster fizz (+ borosilicate gas conduit)
+    'pipe_stairs',    // 2 -> 3: Faster fizz -> Gas collector (+ borosilicate gas conduit)
+    'pipe_stairs',    // 3 -> 4: Gas collector -> Gas check (+ borosilicate gas conduit)
+    'pipe_stairs',    // 4 -> 5: Gas check -> Piston force (+ borosilicate gas conduit)
+    'lift_gantry',    // 5 -> 6: Piston force -> Lift work (pneumatic gantry + feeder tube)
+    'crystal_stairs', // 6 -> 7: Lift work -> Summit (grand crystal-brass summit stairs)
+  ],
+  biology: [
+    'garden_stairs',  // 0 -> 1
+    'garden_stairs',  // 1 -> 2
+    'garden_stairs',  // 2 -> 3
+    'garden_stairs',  // 3 -> 4
+    'garden_stairs',  // 4 -> 5
+    'garden_stairs',  // 5 -> 6
+    'garden_stairs',  // 6 -> 7 (grand summit garden stairs)
+  ],
+  optics: [
+    'hinged_bridge',  // 0 -> 1: First mirror -> Ray relay (hinged brass & glass drawbridge)
+    'optical_stairs', // 1 -> 2: Ray relay -> Periscope (stepped glass causeway + light rail)
+    'hinged_bridge',  // 2 -> 3: Periscope -> Prism (hinged brass & glass drawbridge)
+    'optical_stairs', // 3 -> 4: Prism -> Lens rack (prismatic 7-colour glass treads)
+    'optical_stairs', // 4 -> 5: Lens rack -> Focal point (optical-bench rail stairs)
+    'hinged_bridge',  // 5 -> 6: Focal point -> Beacon (lighthouse hinged drawbridge)
+    'optical_stairs', // 6 -> 7: Beacon -> Summit (coastal carved-stone & brass-stanchion stairs)
+  ],
+};
+
+export function tierPosition(tier: number): T.Vector3 {
+  return new T.Vector3((tier % 2 ? 1 : -1) * TIER_STEP_X, tier * TIER_STEP_Y, tier * TIER_STEP_Z);
+}
+
+export function linkKind(island: Island, fromTier: number): LinkKind {
+  return COURSE_LINKS[island][fromTier] ?? 'projectile';
+}
+
+export function isPhysicalLink(island: Island, fromTier: number): boolean {
+  return fromTier >= 0 && fromTier < SUMMIT && linkKind(island, fromTier) !== 'projectile';
+}
+
+export function courseLinks(island: Island): readonly LinkKind[] {
+  return COURSE_LINKS[island];
+}
+
+// Group physically linked decks into shared clusters so bridges stay bolted
+// during gentle floating motion while unlinked projectile decks float freely.
+export function deckClusterIds(island: Island): number[] {
+  const clusters: number[] = [0];
+  let id = 0;
+  for (let tier = 0; tier < SUMMIT; tier++) {
+    if (!isPhysicalLink(island, tier)) id++;
+    clusters.push(id);
+  }
+  return clusters;
+}
+
+export function linkEndpoints(fromTier: number): { start: T.Vector3; end: T.Vector3; side: number } {
+  const side = fromTier % 2 === 0 ? 1 : -1;
+  const a = tierPosition(fromTier);
+  const b = tierPosition(fromTier + 1);
+  // Seated well inside each elliptical rim (rx=1.58, rz=1.13) so even the outer
+  // corners of widened bridges (±0.39) anchor solidly on the decks, clear of both
+  // counter landing pads (±0.48, +0.54) and every stage apparatus.
+  const start = new T.Vector3(a.x + side * 1.20, a.y, a.z - 0.46);
+  const end = new T.Vector3(b.x - side * 1.20, b.y, b.z + 0.46);
+  return { start, end, side };
+}
+
+export function linkFrame(fromTier: number) {
+  const { start, end, side } = linkEndpoints(fromTier);
+  const dx = end.x - start.x, rise = end.y - start.y, dz = end.z - start.z;
+  const length = Math.hypot(dx, dz);
+  const pitch = Math.atan2(rise, length);
+  // Yaw that turns a counter's +Z front face toward the viewer-facing side of the
+  // bridge while aligning its base along the span (so Red's narrow depth fits cleanly).
+  const frontYaw = side * Math.atan2(-dz, Math.abs(dx));
+  return { start, end, side, length, rise, pitch, frontYaw };
+}
+
+export function bungeeAnchorPoint(fromTier: number, target = new T.Vector3()): T.Vector3 {
+  const { start, end } = linkEndpoints(fromTier);
+  const dx = end.x - start.x, dz = end.z - start.z;
+  const len = Math.hypot(dx, dz) || 1;
+  // Matches the top brass crossbar of the upper bungee pylon (local [0, H + 1.06, L + 0.02]).
+  return target.set(end.x + (dx / len) * 0.02, end.y + 1.06, end.z + (dz / len) * 0.02);
+}
+
+export function linkSurfacePoint(island: Island, fromTier: number, u: number, target = new T.Vector3()): T.Vector3 {
+  const t = T.MathUtils.clamp(u, 0, 1);
+  const { start, end } = linkEndpoints(fromTier);
+  target.lerpVectors(start, end, t);
+  const kind = linkKind(island, fromTier);
+  if (kind === 'bungee_cable') {
+    target.y -= 0.12 * Math.sin(t * pi);
+    target.y += 0.04;
+  } else if (kind === 'hinged_bridge' || kind === 'winch_ramp') {
+    target.y += 0.055;
+  } else if (kind !== 'projectile') {
+    target.y += 0.085;
+  }
+  return target;
+}
+
+interface Bucket {
+  positions: number[];
+  normals: number[];
+  colours: number[];
+  indices: number[];
+}
+
+const emptyBucket = (): Bucket => ({ positions: [], normals: [], colours: [], indices: [] });
+
+// Bake transforms and vertex paint into indexed buffers split by PBR surface finish
+// (matte stone/foliage, satin ceramics, brushed brass/metal) so each static assembly
+// needs at most 3 draw calls while preserving tactile physical materials.
+class Batch {
+  private buckets: Record<SolidFinish, Bucket> = {
+    matte: emptyBucket(),
+    satin: emptyBucket(),
+    metal: emptyBucket(),
+  };
+  private readonly single: boolean;
+
+  constructor(single = false) {
+    this.single = single;
+  }
+
+  private pick(tint: number, override?: SolidFinish): Bucket {
+    if (this.single) return this.buckets.satin;
+    return this.buckets[override ?? classifySolid(tint)];
+  }
+
+  shape(geometry: T.BufferGeometry, at: P, scale: P, tint: number, q = new T.Quaternion(), surface?: SolidFinish) {
+    const bucket = this.pick(tint, surface);
     const transform = new T.Matrix4().compose(v(at), q, v(scale));
     const normalMatrix = new T.Matrix3().getNormalMatrix(transform);
     const pos = geometry.getAttribute('position'), normal = geometry.getAttribute('normal');
-    const offset = this.positions.length / 3;
+    const offset = bucket.positions.length / 3;
     const vec = new T.Vector3(), colour = new T.Color(tint);
     for (let i = 0; i < pos.count; i++) {
       vec.fromBufferAttribute(pos, i).applyMatrix4(transform);
-      this.positions.push(vec.x, vec.y, vec.z);
+      bucket.positions.push(vec.x, vec.y, vec.z);
       vec.fromBufferAttribute(normal, i).applyNormalMatrix(normalMatrix);
-      this.normals.push(vec.x, vec.y, vec.z);
-      this.colours.push(colour.r, colour.g, colour.b);
+      bucket.normals.push(vec.x, vec.y, vec.z);
+      bucket.colours.push(colour.r, colour.g, colour.b);
     }
     const idx = geometry.getIndex();
-    for (let i = 0; i < (idx?.count ?? pos.count); i++) this.indices.push(offset + (idx ? idx.getX(i) : i));
+    for (let i = 0; i < (idx?.count ?? pos.count); i++) bucket.indices.push(offset + (idx ? idx.getX(i) : i));
   }
-  box(at: P, size: P, tint: number, spin = 0) {
-    this.shape(cube, at, size, tint, zTurn(spin));
+  box(at: P, size: P, tint: number, spin = 0, surface?: SolidFinish) {
+    this.shape(cube, at, size, tint, zTurn(spin), surface);
   }
-  ball(at: P, radius: number, tint: number) {
-    this.shape(orb, at, [radius, radius, radius], tint);
+  boxQ(at: P, size: P, tint: number, q: T.Quaternion, surface?: SolidFinish) {
+    this.shape(cube, at, size, tint, q, surface);
   }
-  rock(at: P, size: P, tint: number, spin = 0) {
-    this.shape(gem, at, size, tint, zTurn(spin));
+  ball(at: P, radius: number, tint: number, surface?: SolidFinish) {
+    this.shape(orb, at, [radius, radius, radius], tint, undefined, surface);
   }
-  disk(at: P, radius: number, height: number, tint: number, depth = radius, sides = 20) {
-    this.shape(pipeShape(sides), at, [radius, height, depth], tint);
+  rock(at: P, size: P, tint: number, spin = 0, surface: SolidFinish = 'matte') {
+    this.shape(gem, at, size, tint, zTurn(spin), surface);
   }
-  rod(a: P, b: P, radius: number, tint: number, end = radius, sides = 10) {
+  disk(at: P, radius: number, height: number, tint: number, depth = radius, sides = 20, surface?: SolidFinish) {
+    this.shape(pipeShape(sides), at, [radius, height, depth], tint, undefined, surface);
+  }
+  // Interpolate from a dark centre back to the deck colour at the rim.
+  // The shadow stays in the terrain batch and needs no texture or shadow map.
+  contactShade(tint: number) {
+    const bucket = this.buckets.satin;
+    const start = bucket.colours.length;
+    this.shape(new T.CircleGeometry(1, 32), [0, .002, .07], [1.22, .68, 1], tint, rotation([1, 0, 0], -pi / 2), 'satin');
+    for (let i = 0; i < 3; i++) bucket.colours[start + i] *= .22;
+  }
+  rod(a: P, b: P, radius: number, tint: number, end = radius, sides = 10, surface?: SolidFinish) {
     const dir = v(b).sub(v(a));
+    const len = dir.length();
+    if (len < 1e-5) return;
     const geometry = end === radius ? pipeShape(sides) : new T.CylinderGeometry(end / radius, 1, 1, sides);
-    this.shape(geometry, v(a).lerp(v(b), .5).toArray(), [radius, dir.length(), radius], tint,
-      new T.Quaternion().setFromUnitVectors(up, dir.normalize()));
+    this.shape(geometry, v(a).lerp(v(b), .5).toArray(), [radius, len, radius], tint,
+      new T.Quaternion().setFromUnitVectors(up, dir.normalize()), surface);
   }
-  curve(points: P[], radius: number, tint: number, segments = 18) {
-    this.shape(new T.TubeGeometry(new T.CatmullRomCurve3(points.map(v)), segments, radius, 5),
-      [0, 0, 0], [1, 1, 1], tint);
+  curve(points: P[], radius: number, tint: number, segments = 18, surface?: SolidFinish) {
+    this.shape(new T.TubeGeometry(new T.CatmullRomCurve3(points.map(v)), segments, radius, 6),
+      [0, 0, 0], [1, 1, 1], tint, undefined, surface);
   }
-  hoop(at: P, radius: number, tube: number, tint: number, horizontal = false) {
-    this.shape(new T.TorusGeometry(radius, tube, 5, 24), at, [1, 1, 1], tint,
-      rotation([1, 0, 0], horizontal ? pi / 2 : 0));
+  hoop(at: P, radius: number, tube: number, tint: number, horizontal = false, surface?: SolidFinish) {
+    this.shape(new T.TorusGeometry(radius, tube, 6, 24), at, [1, 1, 1], tint,
+      rotation([1, 0, 0], horizontal ? pi / 2 : 0), surface);
   }
-  mount(parent: T.Group, finish: 'solid' | 'glass' | 'lit' = 'solid') {
-    if (!this.indices.length) return;
-    const geometry = new T.BufferGeometry();
-    geometry.setIndex(this.indices);
-    geometry.setAttribute('position', new T.Float32BufferAttribute(this.positions, 3));
-    geometry.setAttribute('normal', new T.Float32BufferAttribute(this.normals, 3));
-    geometry.setAttribute('color', new T.Float32BufferAttribute(this.colours, 3));
-    const material = finish === 'lit' ? new T.MeshBasicMaterial({ vertexColors: true }) :
-      new T.MeshPhongMaterial({ vertexColors: true, shininess: finish === 'glass' ? 75 : 42,
-        specular: finish === 'glass' ? 0xfafafa : 0x47434a, transparent: finish === 'glass',
-        opacity: finish === 'glass' ? .24 : 1, depthWrite: finish !== 'glass' });
-    parent.add(new T.Mesh(geometry, material));
+  mount(parent: T.Group, finish: 'solid' | 'glass' | 'lit' = 'solid', materials?: MaterialSet) {
+    const mats = materials ?? createMaterialSet();
+    if (finish === 'glass' || finish === 'lit') {
+      const bucket = this.buckets.satin;
+      if (!bucket.indices.length) return;
+      const geometry = new T.BufferGeometry();
+      geometry.setIndex(bucket.indices);
+      geometry.setAttribute('position', new T.Float32BufferAttribute(bucket.positions, 3));
+      geometry.setAttribute('normal', new T.Float32BufferAttribute(bucket.normals, 3));
+      geometry.setAttribute('color', new T.Float32BufferAttribute(bucket.colours, 3));
+      parent.add(new T.Mesh(geometry, mats[finish]));
+      return;
+    }
+    for (const key of ['matte', 'satin', 'metal'] as const) {
+      const bucket = this.buckets[key];
+      if (!bucket.indices.length) continue;
+      const geometry = new T.BufferGeometry();
+      geometry.setIndex(bucket.indices);
+      geometry.setAttribute('position', new T.Float32BufferAttribute(bucket.positions, 3));
+      geometry.setAttribute('normal', new T.Float32BufferAttribute(bucket.normals, 3));
+      geometry.setAttribute('color', new T.Float32BufferAttribute(bucket.colours, 3));
+      parent.add(new T.Mesh(geometry, mats[key]));
+    }
   }
 }
+
+let activeMaterials: MaterialSet | undefined;
 
 function part(parent: T.Group, at: P, draw: (batch: Batch) => void, finish: 'solid' | 'lit' | 'glass' = 'solid') {
   const pivot = new T.Group();
   pivot.position.set(...at);
-  const b = new Batch();
+  const b = new Batch(finish !== 'solid');
   draw(b);
-  b.mount(pivot, finish);
+  b.mount(pivot, finish, activeMaterials);
   parent.add(pivot);
   return pivot;
 }
@@ -98,51 +321,74 @@ function part(parent: T.Group, at: P, draw: (batch: Batch) => void, finish: 'sol
 function frond(b: Batch, p: P, length: number, angle: number, c: number) {
   const [x, y, z] = p;
   b.rock([x + Math.sin(angle) * length / 2, y + Math.cos(angle) * length / 2, z],
-    [length * .22, length * .61, length * .12], c, -angle);
+    [length * .22, length * .61, length * .12], c, -angle, 'matte');
 }
 
-function terrain(b: Batch, lit: Batch, island: Island, tier: number) {
+function terrain(b: Batch, lit: Batch, glass: Batch, island: Island, tier: number) {
   let seed = 3518 + tier * 37;
   const rand = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const tint = { physics: 0x11848b, chemistry: 0x4266a6, biology: 0x23956d, optics: 0x1d83b1 }[island];
+  const tint = { physics: 0x11848b, chemistry: 0x3b5fa3, biology: 0x1f8e67, optics: 0x197dac }[island];
   const edge = { physics: aqua, chemistry: 0xfb8ff8, biology: 0xaff55a, optics: 0x82dbff }[island];
   // The apparatus has its own origin 0.35 behind the centre of the deck.
   const deck = (s: Batch, h: number, thickness: number, width: number, c: number) =>
     s.disk([0, h, .35], width, thickness, c, width * .715, 40);
   deck(b, -.172, .048, 1.55, brass);
   deck(b, -.148, .024, 1.575, glint);
-  deck(b, -.091, .105, 1.56, tint);
+  deck(b, -.091, .105, 1.55, tint);
+  deck(glass, -.091, .112, 1.572, edge);
   deck(lit, -.103, .022, 1.566, edge);
   deck(b, -.034, .043, 1.58, gold);
   deck(b, -.015, .018, 1.568, glint);
   deck(b, -.009, .018, 1.51, tint);
+  b.contactShade(tint);
   for (const x of [-.48, .48]) {
     b.disk([x, .003, .89], .298, .006, teal);
     b.hoop([x, .01, .89], .298, .013, glint, true);
     b.hoop([x, .009, .89], .255, .008, edge, true);
   }
   const slate = [0x2b4353, 0x384855, 0x26313f, 0x48596b, 0x35404a];
-  b.rock([0, -.396, .35], [1.5, .47, 1.07], slate[0]);
+  b.rock([0, -.54, .35], [1.5, .47, 1.07], slate[0]);
   for (let i = 0; i < 21; i++) {
     const angle = tau * i / 21;
     const depth = .18 + rand() * .34;
     const x = Math.cos(angle), z = Math.sin(angle);
-    b.rock([1.13 * x, -.23, .35 + .8 * z], [.37, depth, .32], slate[i % slate.length], -.33 * x);
+    b.rock([1.13 * x, -.12 - depth, .35 + .8 * z], [.37, depth, .32], slate[i % slate.length], -.33 * x);
     if (i % 3 === 0) {
-      b.rock([x, -.35 - depth, .35 + .72 * z], [.08, .1, .08], slate[(i + 2) % slate.length], angle);
-      lit.rock([1.1 * x, -.32, .35 + .83 * z], [.13, depth * .94, .11], edge, -.1 * x);
+      b.rock([x, -.34 - depth * 1.8, .35 + .72 * z], [.08, .1, .08], slate[(i + 2) % slate.length], angle);
+      lit.rock([1.1 * x, -.22 - depth, .35 + .83 * z], [.13, depth * .94, .11], edge, -.1 * x);
     }
   }
+  // Keep physical bridge portals and projectile launch/catch lips clear of rocks/flora.
+  // Coordinates here are in `root` space (`z_root = z_terrace + 0.35`).
+  const portals: [number, number][] = [];
+  const innerSide = tier % 2 === 0 ? 1 : -1;
+  if (tier < SUMMIT && isPhysicalLink(island, tier)) portals.push([innerSide * 1.20, -.11]);
+  if (tier > 0 && isPhysicalLink(island, tier - 1)) portals.push([innerSide * 1.20, .81]);
+  // Add crisp ellipse-tangent brass launch/catch threshold pads strictly inside
+  // the rim on projectile-gap tiers to frame the open-sky ballistic jump.
+  const rx = 1.58, rz = 1.58 * .715;
+  const rimPad = (x: number, zRel: number, glow: number) => {
+    const lz = zRel + .35;
+    portals.push([x, lz]);
+    const tangentYaw = Math.atan2(-rx * rx * zRel, rz * rz * x);
+    const yaw = rotation([0, 1, 0], tangentYaw);
+    b.boxQ([x, .016, lz], [.20, .032, .34], brass, yaw);
+    b.boxQ([x, .033, lz], [.15, .01, .28], glint, yaw);
+    lit.boxQ([x, .039, lz], [.04, .01, .22], glow, yaw);
+  };
+  if (tier < SUMMIT && !isPhysicalLink(island, tier)) rimPad(innerSide * 1.18, -.46, glint);
+  if (tier > 0 && !isPhysicalLink(island, tier - 1)) rimPad(innerSide * 1.18, .46, aqua);
   for (const sign of [-1, 1]) {
     for (let i = 0; i < 5; i++) {
       const angle = (i - 2.3) * .32 + rand() * .19;
       const x = sign * 1.36 * Math.cos(angle), z = .32 + Math.sin(angle);
+      if (portals.some(([px, pz]) => Math.hypot(x - px, z - pz) < .62)) continue;
       b.rock([x, .02, z], [.18, .1, .17], i % 2 ? slate[i] : 0x457035, rand());
       if (island === 'chemistry') {
         const h = .2 + rand() * .32;
         const tip: P = [x + sign * .08, h, z];
-        b.rod([x, .02, z], tip, .095, i % 2 ? violet : 0xf471c6, .084, 5);
-        b.rod(tip, [tip[0] + sign * .03, h + .14, z], .084, 0xffbbee, 0, 5);
+        b.rod([x, .02, z], tip, .095, i % 2 ? violet : 0xf471c6, .084, 5, 'satin');
+        b.rod(tip, [tip[0] + sign * .03, h + .14, z], .084, 0xffbbee, 0, 5, 'satin');
       } else {
         for (let j = -1; j <= 1; j++) {
           const plant = island === 'physics' ? [gold, glint] : [green, lime];
@@ -150,8 +396,8 @@ function terrain(b: Batch, lit: Batch, island: Island, tier: number) {
         }
         if (island !== 'physics' && i % 2 === 0) {
           for (let j = 0; j < 5; j++) b.rock([x + Math.cos(j * tau / 5) * .068, .21 + Math.sin(j * tau / 5) * .065, z + .06],
-            [.05, .052, .046], i === 2 ? ivory : pink);
-          b.rock([x, .21, z + .09], [.056, .056, .044], gold);
+            [.05, .052, .046], i === 2 ? ivory : pink, 0, 'satin');
+          b.rock([x, .21, z + .09], [.056, .056, .044], gold, 0, 'satin');
         }
       }
     }
@@ -184,14 +430,24 @@ function physics({ root, b, lit }: Rig, tier: number): Motion {
       b.rod([side(-.58), .26, z], [x, .76, z], .06, gold);
       b.rod([side(.58), .26, z], [x, .76, z], .06, gold);
     }
+    const isStore = tier === 5;
     const barrel = part(root, [x, .77, 0], s => {
       for (const z of [-.14, .14]) s.rod([-.83, 0, z], [.85, 0, z], .04, glint);
       s.rod([-.86, 0, 0], [-.75, 0, 0], .204, gold);
       s.rod([-.76, 0, 0], [.72, 0, 0], .056, ink);
-      s.rod([.69, 0, 0], [.92, 0, 0], .22, teal, .276, 16);
-      s.rod([.91, 0, 0], [.99, 0, 0], .29, glint, .29, 16);
-      s.rod([.99, 0, 0], [1, 0, 0], .213, ink);
+      if (isStore) {
+        // Elastic energy accumulator drum & brass flywheel cap feeding the summit winch
+        s.rod([.62, 0, 0], [.92, 0, 0], .28, teal, .28, 18);
+        s.rod([.58, 0, 0], [.65, 0, 0], .32, glint, .32, 18);
+        s.rod([.89, 0, 0], [.96, 0, 0], .32, gold, .32, 18);
+        s.rod([.96, 0, 0], [1.03, 0, 0], .14, brass, .14, 14);
+      } else {
+        s.rod([.69, 0, 0], [.92, 0, 0], .22, teal, .276, 16);
+        s.rod([.91, 0, 0], [.99, 0, 0], .29, glint, .29, 16);
+        s.rod([.99, 0, 0], [1, 0, 0], .213, ink);
+      }
     });
+    if (isStore) lit.rod([x + .72, .77, 0], [x + .84, .77, 0], .29, aqua, .29, 18);
     barrel.scale.setScalar(scale);
     const coil = part(barrel, [-.75, 0, 0], s => {
       spring(s, 1.22, .155);
@@ -475,14 +731,14 @@ function biology(rig: Rig, tier: number): Motion {
     return part(root, [x, .142, 0], s => s.disk([0, .52, 0], .201, 1.04, [green, aqua, violet][i]));
   });
   return (value, effect) => tubes.forEach((t, i) => {
-    t.scale.y = .31 + .211 * i + .146 * Number(Math.round(value * 2) === i) + .081 * effect;
+    t.scale.y = .31 + .5 * (i===1 ? value : i/2) + .06 * effect;
   });
 }
 
 function flag(b: Batch, x: number, y: number, z: number, colour: number) {
   b.rod([x, y, z], [x, y + .55, z], .021, gold);
   b.ball([x, y + .55, z], .046, glint);
-  b.rock([x + .193, y + .416, z], [.26, .13, .033], colour);
+  b.rock([x + .193, y + .416, z], [.26, .13, .033], colour, 0, 'matte');
 }
 
 function optics({ b, root, lit, glass }: Rig, tier: number): Motion {
@@ -552,7 +808,7 @@ function optics({ b, root, lit, glass }: Rig, tier: number): Motion {
     }
     glass.shape(new T.CylinderGeometry(.744, .744, .446, 3), [-.131, .607, 0], [1, 1, 1], 0x86ceff,
       rotation([1, 0, 0], -pi / 2));
-    lit.rod([-1.206, .69, 0], [-.12, .69, 0], .041, ivory);
+    lit.rod([-.98, .69, 0], [-.12, .69, 0], .041, ivory);
     const rainbow = part(root, [-.12, .69, 0], s => {
       [0xff2746, 0xff9b32, 0xffe974, lime, aqua, 0x64aaff, violet].forEach((c, i) =>
         s.rod([0, 0, 0], [1.311, .409 - i * .131, 0], .018, c, .051, 6));
@@ -634,20 +890,390 @@ function summit({ b, root }: Rig, island: Island): Motion {
   };
 }
 
-export function createIsland(island: Island, tier: number): T.Group {
-  const terrace = new T.Group();
-  const root = new T.Group();
-  root.position.z = -.35;
-  terrace.add(root);
-  const rig = { root, b: new Batch(), lit: new Batch(), glass: new Batch() };
-  terrain(rig.b, rig.lit, island, tier);
-  const builders = { chemistry, biology, optics, physics };
-  terrace.userData.animate = tier === 7 ? summit(rig, island) : builders[island](rig, tier);
-  rig.b.mount(root);
-  rig.lit.mount(root, 'lit');
-  rig.glass.mount(root, 'glass');
-  updateInstrument(terrace, .5, 0, 0);
-  return terrace;
+// Shared landing threshold bolted seamlessly onto both connected decks.
+function landingThresholds(b: Batch, lit: Batch, L: number, H: number, accent: number, width = .78) {
+  b.box([0, .014, -.01], [width, .028, .18], brass);
+  b.box([0, .029, -.01], [width - .06, .01, .14], glint);
+  lit.box([0, .035, .04], [width - .16, .008, .024], accent);
+  b.box([0, H + .014, L + .01], [width, .028, .18], brass);
+  b.box([0, H + .029, L + .01], [width - .06, .01, .14], glint);
+  lit.box([0, H + .035, L - .04], [width - .16, .008, .024], accent);
+}
+
+// Brushed-brass stanchion railings flanking an inclined stair or bridge.
+function sideRailings(b: Batch, L: number, H: number, halfW: number, postH = .34, posts = 4) {
+  for (const sx of [-1, 1]) {
+    const x = sx * halfW;
+    b.rod([x, postH, 0], [x, H + postH, L], .021, glint, .021, 8);
+    b.rod([x, postH * .52, 0], [x, H + postH * .52, L], .011, gold, .011, 6);
+    for (let i = 0; i <= posts; i++) {
+      const k = i / posts;
+      const y = k * H, z = k * L;
+      const isEnd = i === 0 || i === posts;
+      b.rod([x, y, z], [x, y + postH + (isEnd ? .032 : 0), z], isEnd ? .026 : .016, isEnd ? brass : gold, undefined, 8);
+      if (isEnd) b.ball([x, y + postH + .052, z], .038, glint);
+    }
+  }
+}
+
+// Horizontal stepped treads with nosing trim and supporting side stringers.
+function steppedRun(
+  b: Batch,
+  glass: Batch,
+  lit: Batch,
+  L: number,
+  H: number,
+  opts: {
+    steps?: number;
+    width?: number;
+    treadColour: number | number[];
+    riserColour: number;
+    nosingColour?: number;
+    glassTread?: boolean;
+    glowColour?: number;
+    treadSurface?: SolidFinish;
+    stringerColour?: number;
+  },
+) {
+  const steps = opts.steps ?? 7;
+  const width = opts.width ?? .70;
+  const hw = width / 2 + .035;
+  const treadDepth = (L / steps) * 1.16;
+  const stepRise = H / steps;
+  const pitch = Math.atan2(H, L);
+  const slopeLen = Math.hypot(L, H);
+  const incline = xTurn(-pitch);
+
+  // Twin sloped side stringers linking the lower deck frame to the upper deck frame.
+  for (const sx of [-1, 1]) {
+    b.boxQ([sx * hw, H * .5 - .05, L * .5], [.052, .13, slopeLen + .12], opts.stringerColour ?? brass, incline);
+    if (opts.glowColour !== undefined) {
+      lit.boxQ([sx * (hw + .028), H * .5 - .05, L * .5], [.012, .022, slopeLen], opts.glowColour, incline);
+    }
+  }
+
+  for (let i = 0; i < steps; i++) {
+    const k = (i + .5) / steps;
+    const y = (i + 1) * stepRise;
+    const z = k * L;
+    const colour = Array.isArray(opts.treadColour) ? opts.treadColour[i % opts.treadColour.length] : opts.treadColour;
+    b.box([0, y - stepRise * .42, z], [width - .02, stepRise * .78, treadDepth * .76], opts.riserColour);
+    if (opts.glassTread) {
+      b.box([0, y - .022, z], [width, .034, treadDepth], colour, 0, 'satin');
+      glass.box([0, y + .004, z], [width + .012, .026, treadDepth + .01], colour);
+    } else {
+      b.box([0, y - .015, z], [width, .052, treadDepth], colour, 0, opts.treadSurface ?? 'matte');
+    }
+    b.box([0, y + .014, z - treadDepth * .46], [width + .015, .016, .026], opts.nosingColour ?? glint);
+  }
+}
+
+// Builds a themed physical 3D link between `fromTier` and `fromTier + 1`,
+// or returns `null` when the transition uses a projectile mechanic across open sky.
+export function createCourseLink(island: Island, fromTier: number, materials?: MaterialSet): T.Group | null {
+  if (!isPhysicalLink(island, fromTier)) return null;
+  const kind = linkKind(island, fromTier);
+  const { start, end, side } = linkEndpoints(fromTier);
+  const dx = end.x - start.x, H = end.y - start.y, dz = end.z - start.z;
+  const L = Math.hypot(dx, dz);
+  const pitch = Math.atan2(H, L);
+  const slopeLen = Math.hypot(L, H);
+  const incline = xTurn(-pitch);
+  // In local bridge space (+Z = start->end), `frontSide` always faces toward the viewer camera (+Z_world).
+  const frontSide = -side;
+
+  const group = new T.Group();
+  group.name = `course-link-${island}-${fromTier}-${fromTier + 1}-${kind}`;
+  group.position.copy(start);
+  group.rotation.y = Math.atan2(dx, dz);
+  group.userData = { island, fromTier, toTier: fromTier + 1, kind };
+
+  const b = new Batch();
+  const lit = new Batch(true);
+  const glass = new Batch(true);
+
+  if (kind === 'bungee_cable') {
+    // Physics 2->3: High-clearance brass-pylon bungee suspension cableway with slung slats
+    // and overhead anchor gantry (`y = H + 1.06`) where the live bungee tether attaches.
+    const hw = .40;
+    const pylonH = 1.06;
+    landingThresholds(b, lit, L, H, aqua, .80);
+    for (const sx of [-1, 1]) {
+      const x = sx * hw;
+      // Tall braced brass anchor pylons bolted to both rims with full headroom for bouncing counters
+      b.rod([x, -.14, -.02], [x, pylonH, -.02], .040, brass, .032, 10);
+      b.ball([x, pylonH + .035, -.02], .058, glint);
+      b.rod([x, H - .14, L + .02], [x, H + pylonH, L + .02], .040, brass, .032, 10);
+      b.ball([x, H + pylonH + .035, L + .02], .058, glint);
+      // High overhead catenary suspension cables & lower catenary load cables
+      const upperPts: P[] = [];
+      const lowerPts: P[] = [];
+      for (let i = 0; i <= 10; i++) {
+        const k = i / 10;
+        const sag = Math.sin(k * pi);
+        upperPts.push([x, k * H + pylonH - .02 - sag * .16, k * L]);
+        lowerPts.push([x, k * H - sag * .12, k * L]);
+      }
+      b.curve(upperPts, .022, glint, 20);
+      b.curve(lowerPts, .024, gold, 20);
+      for (let i = 1; i < 8; i++) {
+        const k = i / 8;
+        const sag = Math.sin(k * pi);
+        b.rod([x, k * H - sag * .12, k * L], [x, k * H + pylonH - .02 - sag * .16, k * L], .011, copper, .011, 6);
+      }
+    }
+    // Slung catwalk slats suspended cleanly between the lower bungee cables
+    for (let i = 0; i < 9; i++) {
+      const k = (i + .5) / 9;
+      const sag = Math.sin(k * pi);
+      const y = k * H - sag * .12;
+      const z = k * L;
+      b.box([0, y, z], [.70, .036, .12], teal);
+      b.box([0, y + .02, z], [.72, .012, .035], glint);
+    }
+    // High brass crossbars topping both pylon pairs + central bungee anchor shackle on Tier 3
+    b.rod([-hw, pylonH, -.02], [hw, pylonH, -.02], .024, gold, .024, 8);
+    b.rod([-hw, H + pylonH, L + .02], [hw, H + pylonH, L + .02], .026, gold, .026, 8);
+    b.hoop([0, H + pylonH - .02, L + .02], .055, .016, glint, false);
+    lit.ball([0, H + pylonH, L + .02], .038, aqua);
+  } else if (kind === 'truss_stairs' || kind === 'conduit_stairs') {
+    // Physics 3->4, 4->5, 5->6: Aerodynamic brass-truss skyway with frosted cyan-glass treads.
+    const hw = .39;
+    landingThresholds(b, lit, L, H, aqua);
+    steppedRun(b, glass, lit, L, H, {
+      treadColour: 0x25a9b5, riserColour: ink, glassTread: true, glowColour: aqua,
+    });
+    sideRailings(b, L, H, hw, .34, 4);
+    // Open brass X-truss undercarriage matching the Sky Launcher concept legs
+    for (const sx of [-1, 1]) {
+      const x = sx * (hw - .04);
+      b.rod([x, -.22, 0], [x, H - .22, L], .022, brass, .022, 8);
+      for (let i = 0; i < 4; i++) {
+        const k0 = i / 4, k1 = (i + 1) / 4;
+        b.rod([x, k0 * H - .05, k0 * L], [x, k1 * H - .22, k1 * L], .014, gold, .014, 6);
+        b.rod([x, k0 * H - .22, k0 * L], [x, k1 * H - .05, k1 * L], .014, gold, .014, 6);
+      }
+    }
+    if (kind === 'conduit_stairs') {
+      // Elastic energy conduit linking tier 5's spring accumulator straight up to tier 6's winch
+      const cx = frontSide * (hw + .08);
+      b.curve([
+        [cx, .16, .02], [cx, H * .33 + .18, L * .33],
+        [cx, H * .67 + .18, L * .67], [cx, H + .16, L - .02],
+      ], .030, copper, 20);
+      lit.curve([
+        [cx, .20, .03], [cx, H * .33 + .22, L * .33],
+        [cx, H * .67 + .22, L * .67], [cx, H + .20, L - .03],
+      ], .013, glint, 18);
+      for (let i = 0; i <= 4; i++) {
+        const k = i / 4;
+        b.rod([frontSide * hw, k * H + .12, k * L], [cx, k * H + .17, k * L], .016, brass, .016, 8);
+        b.shape(new T.TorusGeometry(.040, .011, 6, 16), [cx, k * H + .18, k * L], [1, 1, 1], glint, incline, 'metal');
+      }
+    }
+  } else if (kind === 'winch_ramp') {
+    // Physics 6->7: Inclined summit winch ramp with grip cleats & outer twin hoist cables
+    // routed cleanly over YZ-aligned brass summit pulley sheaves (open headroom above deck).
+    const hw = .40;
+    const pulleySpin = rotation([0, 1, 0], pi / 2);
+    landingThresholds(b, lit, L, H, glint, .80);
+    b.boxQ([0, H * .5 - .04, L * .5], [.72, .085, slopeLen + .10], teal, incline);
+    glass.boxQ([0, H * .5 + .01, L * .5], [.66, .028, slopeLen + .04], aqua, incline);
+    for (const sx of [-1, 1]) {
+      b.boxQ([sx * hw, H * .5 - .02, L * .5], [.06, .14, slopeLen + .12], brass, incline);
+      lit.boxQ([sx * (hw + .032), H * .5 - .02, L * .5], [.012, .022, slopeLen], glint, incline);
+      // Sturdy open-top summit pulley bollards & YZ-aligned grooved brass sheaves
+      b.rod([sx * hw, H, L + .02], [sx * hw, H + .54, L + .02], .036, brass, .030, 10);
+      b.shape(new T.TorusGeometry(.076, .022, 8, 20), [sx * hw, H + .46, L + .02], [1, 1, 1], glint, pulleySpin, 'metal');
+      b.ball([sx * hw, H + .58, L + .02], .042, glint);
+      // Taut hoist cable running along the OUTER side rail up to the summit pulley wheel
+      b.rod([sx * hw, .36, 0], [sx * hw, H + .46, L + .02], .018, ivory, .018, 8, 'satin');
+      b.rod([sx * hw, .20, 0], [sx * hw, H + .22, L], .016, gold, .016, 8);
+      b.rod([sx * hw, 0, 0], [sx * hw, .38, 0], .028, brass, .024, 8);
+      b.ball([sx * hw, .40, 0], .038, glint);
+    }
+    // Recessed brass-and-ivory winch grip cleats along the inclined ramp
+    for (let i = 0; i < 9; i++) {
+      const k = (i + .5) / 9;
+      b.boxQ([0, k * H + .026, k * L], [.62, .026, .06], i % 2 ? glint : ivory, incline, i % 2 ? 'metal' : 'satin');
+    }
+  } else if (kind === 'crystal_stairs' || kind === 'pipe_stairs' || kind === 'lift_gantry') {
+    // Chemistry 0->7: Crystalline frosted-glass lab stairways, borosilicate CO2 pipes & high pneumatic gantry.
+    const hw = .39;
+    const isGrand = fromTier === SUMMIT - 1;
+    landingThresholds(b, lit, L, H, 0xfb8ff8, isGrand ? .80 : .78);
+    steppedRun(b, glass, lit, L, H, {
+      treadColour: 0x5c86d6, riserColour: 0x223866, glassTread: true, glowColour: 0xfb8ff8,
+    });
+    sideRailings(b, L, H, hw, isGrand ? .42 : .34, 4);
+    // Faceted amethyst crystal brackets nestled tightly under the landing thresholds
+    for (const [y0, z0] of [[-.14, .10], [H - .14, L - .10]] as [number, number][]) {
+      for (const sx of [-1, 1]) {
+        b.rock([sx * .34, y0, z0], [.13, .10, .13], 0x2b4353, sx * .4);
+        b.rod([sx * .35, y0, z0], [sx * .41, y0 + .20, z0], .048, violet, .01, 5, 'satin');
+        lit.rod([sx * .37, y0 + .02, z0 + .04], [sx * .40, y0 + .15, z0 + .05], .022, 0xffbbee, .005, 5);
+      }
+    }
+    if (kind === 'pipe_stairs' || kind === 'lift_gantry') {
+      // Sweeping curved borosilicate glass CO2 conduit piping gas between tiers
+      const px = frontSide * (hw + .09);
+      const pipePts: P[] = [
+        [px, .20, .02],
+        [px + frontSide * .04, H * .28 + .25, L * .25],
+        [px + frontSide * .05, H * .68 + .27, L * .72],
+        [px, H + .20, L - .02],
+      ];
+      glass.curve(pipePts, .062, 0xc9f6ff, 22);
+      lit.curve(pipePts, .022, fromTier % 2 ? 0xff9be2 : aqua, 20);
+      for (let i = 0; i <= 3; i++) {
+        const k = i / 3;
+        const py = k * H + .21 + (i === 1 || i === 2 ? .04 : 0);
+        const pz = k * L;
+        const collarX = px + (i === 1 || i === 2 ? frontSide * .045 : 0);
+        b.rod([frontSide * hw, k * H + .06, pz], [collarX, py, pz], .016, brass, .016, 8);
+        b.shape(new T.TorusGeometry(.068, .014, 6, 18), [collarX, py, pz], [1, 1, 1], glint, incline, 'metal');
+      }
+    }
+    if (kind === 'lift_gantry') {
+      // High-clearance pneumatic twin brass guide columns framing tier 5->6 (clears Red + Shield + Fire)
+      const gantryH = 1.44;
+      for (const sx of [-1, 1]) {
+        const x = sx * (hw + .03);
+        b.rod([x, H * .5 - .16, L * .5], [x, H * .5 + gantryH, L * .5], .032, gold, .032, 10);
+        glass.rod([x, H * .5 - .05, L * .5], [x, H * .5 + gantryH - .06, L * .5], .054, aqua, .054, 10);
+        b.ball([x, H * .5 + gantryH + .035, L * .5], .048, glint);
+      }
+      b.rod([-hw - .03, H * .5 + gantryH, L * .5], [hw + .03, H * .5 + gantryH, L * .5], .024, brass, .024, 8);
+    }
+    if (isGrand) {
+      // Twin illuminated summit crystal pylons on 6->7
+      for (const sx of [-1, 1]) {
+        b.rod([sx * hw, H, L + .02], [sx * hw, H + .62, L + .02], .036, gold, .03, 10);
+        lit.rock([sx * hw, H + .70, L + .02], [.065, .11, .065], aqua);
+      }
+    }
+  } else if (kind === 'garden_stairs') {
+    // Biology 0->7: Warm carved ivory-stone garden steps on a mossy arch with brass rails & vines.
+    const hw = .39;
+    const isGrand = fromTier === SUMMIT - 1;
+    landingThresholds(b, lit, L, H, 0xaff55a, isGrand ? .80 : .78);
+    steppedRun(b, glass, lit, L, H, {
+      treadColour: stone, riserColour: 0x3b5844, nosingColour: gold,
+      treadSurface: 'matte', stringerColour: 0x457035, glowColour: 0xaff55a,
+    });
+    sideRailings(b, L, H, hw, isGrand ? .42 : .34, 4);
+    // Curved mossy stone arch supporting the staircase underside
+    const archPts: P[] = [];
+    for (let i = 0; i <= 8; i++) {
+      const k = i / 8;
+      archPts.push([0, k * H - .22 + Math.sin(k * pi) * .12, k * L]);
+    }
+    b.curve(archPts, .11, 0x35404a, 16, 'matte');
+    for (const sx of [-1, 1]) {
+      b.rock([sx * .32, -.12, .08], [.15, .11, .15], 0x457035, sx * .3);
+      b.rock([sx * .32, H - .12, L - .08], [.15, .11, .15], 0x457035, -sx * .3);
+    }
+    // Twining emerald botanical vine & little blossoms climbing the front-facing brass rail
+    const vx = frontSide * (hw + .025);
+    const vinePts: P[] = [];
+    for (let i = 0; i <= 12; i++) {
+      const k = i / 12;
+      vinePts.push([vx + Math.sin(k * tau * 2) * .032, k * H + .22 + Math.cos(k * tau * 2) * .042, k * L]);
+    }
+    b.curve(vinePts, .018, green, 24, 'matte');
+    for (let i = 1; i <= 5; i++) {
+      const k = i / 6;
+      const ly = k * H + .20, lz = k * L;
+      b.rock([vx + frontSide * .042, ly + .03, lz], [.040, .072, .028], i % 2 ? lime : green, frontSide * .5, 'matte');
+      if (i % 2 === 1) {
+        b.ball([vx + frontSide * .048, ly + .06, lz + .03], .030, i === 3 ? ivory : pink, 'satin');
+      }
+    }
+  } else if (kind === 'hinged_bridge') {
+    // Optics 0->1, 2->3, 5->6: Iconic riveted brass-hinged cyan-glass optical drawbridge + golden beam rail.
+    const hw = .40;
+    landingThresholds(b, lit, L, H, 0x82dbff, .80);
+    // Heavy cylindrical brass hinge axle & knuckle brackets seated inside the lower deck rim
+    b.rod([-hw - .02, .04, .01], [hw + .02, .04, .01], .064, brass, .064, 16);
+    for (const sx of [-.32, -.12, .12, .32]) {
+      b.rod([sx - .04, .04, .01], [sx + .04, .04, .01], .080, glint, .080, 16);
+    }
+    // Inclined bronze under-girder & luminous frosted cyan-glass bridge deck
+    b.boxQ([0, H * .5 - .055, L * .5], [.72, .075, slopeLen + .08], brass, incline);
+    b.boxQ([0, H * .5 - .005, L * .5], [.68, .032, slopeLen + .04], 0x1e8eb8, incline, 'satin');
+    glass.boxQ([0, H * .5 + .018, L * .5], [.69, .032, slopeLen + .05], 0x7ef2ff, incline);
+    for (const sx of [-1, 1]) {
+      b.boxQ([sx * hw, H * .5 - .01, L * .5], [.058, .13, slopeLen + .10], gold, incline);
+      b.boxQ([sx * hw, H * .5 + .065, L * .5], [.038, .022, slopeLen + .06], glint, incline);
+    }
+    // Transverse riveted brass bridge planks/ribs (echoing 05-lighthouse-bridge.png)
+    for (let i = 0; i < 9; i++) {
+      const k = (i + .5) / 9;
+      b.boxQ([0, k * H + .026, k * L], [.72, .022, .032], i % 2 ? glint : brass, incline);
+      for (const sx of [-1, 1]) b.ball([sx * hw, k * H + .05, k * L], .02, glint);
+    }
+    sideRailings(b, L, H, hw, .26, 3);
+    // Luminous golden optical relay waveguide running along the viewer-facing girder
+    const rx = frontSide * (hw + .042);
+    lit.rod([rx, .14, 0], [rx, H + .14, L], .018, 0xffe87a, .018, 8);
+    lit.ball([rx, .14, 0], .036, 0xfff8c8);
+    lit.ball([rx, H + .14, L], .036, 0xfff8c8);
+  } else {
+    // Optics 1->2, 3->4, 4->5, 6->7: Stepped optical & coastal stone causeways.
+    const hw = .39;
+    const isPrism = fromTier === 3;
+    const isCoastal = fromTier === SUMMIT - 1;
+    landingThresholds(b, lit, L, H, isCoastal ? glint : 0x82dbff, isCoastal ? .80 : .78);
+    const rainbow = [0xff4b5c, 0xff9b32, 0xffe974, lime, aqua, 0x5da9ff, violet];
+    steppedRun(b, glass, lit, L, H, {
+      treadColour: isPrism ? rainbow : isCoastal ? stone : 0x2a97c7,
+      riserColour: isCoastal ? 0x2b4353 : ink,
+      glassTread: !isCoastal,
+      treadSurface: isCoastal ? 'matte' : 'satin',
+      glowColour: isCoastal ? glint : 0x82dbff,
+    });
+    sideRailings(b, L, H, hw, isCoastal ? .40 : .32, 4);
+    if (isCoastal) {
+      // Basalt coastal arch supporting the lighthouse summit stairs
+      const archPts: P[] = [];
+      for (let i = 0; i <= 8; i++) {
+        const k = i / 8;
+        archPts.push([0, k * H - .22 + Math.sin(k * pi) * .11, k * L]);
+      }
+      b.curve(archPts, .12, 0x26313f, 16, 'matte');
+    } else {
+      // Slender golden light-guide beam linking optical apparatus stages
+      const rx = frontSide * (hw + .042);
+      lit.rod([rx, .16, 0], [rx, H + .16, L], .015, 0xffe87a, .015, 8);
+    }
+  }
+
+  b.mount(group, 'solid', materials);
+  lit.mount(group, 'lit', materials);
+  glass.mount(group, 'glass', materials);
+  return group;
+}
+
+export function createIsland(island: Island, tier: number, materials?: MaterialSet): T.Group {
+  const prevMaterials = activeMaterials;
+  activeMaterials = materials;
+  try {
+    const terrace = new T.Group();
+    const root = new T.Group();
+    root.position.z = -.35;
+    terrace.add(root);
+    const rig = { root, b: new Batch(), lit: new Batch(true), glass: new Batch(true) };
+    terrain(rig.b, rig.lit, rig.glass, island, tier);
+    const builders = { chemistry, biology, optics, physics };
+    terrace.userData.animate = tier === SUMMIT ? summit(rig, island) : builders[island](rig, tier);
+    rig.b.mount(root, 'solid', materials);
+    rig.lit.mount(root, 'lit', materials);
+    rig.glass.mount(root, 'glass', materials);
+    updateInstrument(terrace, .5, 0, 0);
+    return terrace;
+  } finally {
+    activeMaterials = prevMaterials;
+  }
 }
 
 export function updateInstrument(group: T.Group, value: number, effect: number, time: number): void {

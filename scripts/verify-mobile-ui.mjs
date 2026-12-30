@@ -341,6 +341,149 @@ try {
     await context.close();
   });
 
+  await check('Science Ascent 3D course, shared tiers, Shield and bot handoff', async () => {
+    const context = await createMobileContext(
+      {width: 390, height: 844}, {top: 47, right: 0, bottom: 34, left: 0}, IPHONE_UA,
+    );
+    const page = await context.newPage();
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    const state = () => page.evaluate(() => JSON.parse(window.render_game_to_text()));
+    const tap = selector => page.locator(selector).first().tap();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.name));
+    page.on('request', r => {
+      if (/^https?:/.test(r.url()) && !r.url().startsWith(baseUrl + '/')) errors.push('external request');
+    });
+    const push = async (count, direction) => {
+      for (let i=0; i<count; i++) await tap(`[aria-label="${direction} setting"]`);
+      await tap('.race-submit');
+      await page.locator('.race-continue').waitFor();
+    };
+    await page.goto(baseUrl);
+    await tap('#btn-science-ascent');
+    await tap('#sa-mode-pass');
+    await tap('#island-physics');
+    await tap('.race-view-toggle');
+    assert.equal((await state()).overview, true);
+    assert.ok(await page.locator('.race-canvas').evaluate(c => c.width > 1 && c.height > 1));
+    await tap('.race-view-toggle');
+    await push(2,'Decrease');
+    assert.deepEqual((await state()).board, [1,0]);
+    await tap('.race-continue');
+    await push(4,'Increase');
+    assert.deepEqual((await state()).board, [1,1]);
+    await tap('.race-continue');
+    await tap('.race-power[data-power="shield"]');
+    await push(1,'Decrease');
+    assert.deepEqual((await state()).shield, [true,false]);
+    await tap('[aria-label="Back to islands"]');
+    await tap('#sa-mode-bot');
+    await tap('#island-physics');
+    await push(2,'Decrease');
+    const result = await state();
+    assert.equal(result.turnCount, 2);
+    assert.equal(result.last.actor, 1);
+    assert.equal(result.turn, 0);
+    assert.equal(result.board[0], 1);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check('Science Ascent Tier-7 summit victory celebration pre-warm (zero lazy shader compiles) & rematch', async () => {
+    const context = await createMobileContext(
+      {width: 390, height: 844}, {top: 47, right: 0, bottom: 34, left: 0}, IPHONE_UA,
+    );
+    await context.addInitScript(() => {
+      window.__shaderLinkCount = 0;
+      for (const proto of [WebGLRenderingContext.prototype, WebGL2RenderingContext.prototype]) {
+        const orig = proto.linkProgram;
+        proto.linkProgram = function (...args) {
+          window.__shaderLinkCount++;
+          return orig.apply(this, args);
+        };
+      }
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    const state = () => page.evaluate(() => JSON.parse(window.render_game_to_text()));
+    const tap = selector => page.locator(selector).first().tap();
+
+    await page.goto(baseUrl);
+    await tap('#btn-science-ascent');
+    await tap('#sa-mode-pass');
+    await tap('#island-chemistry');
+    await page.locator('.race-canvas').waitFor({ state: 'visible' });
+    await page.waitForTimeout(250);
+    await page.evaluate(() => window.advanceTime?.(100));
+
+    const compilesAfterMount = await page.evaluate(() => window.__shaderLinkCount);
+    assert.ok(compilesAfterMount > 0, 'WebGL shaders should compile during initial mount');
+
+    // Chemistry variant 0 (Yellow) answers across tiers 0..6: [0 (Chalk), 2g, 2 (Fine powder), 1L, 1 (Turns milky), 8N, 4J]
+    // Chemistry variant 1 (Red) always misses so Yellow climbs straight to Tier 7 using Shield & Ice along the way.
+    const solveChemYellow = async (tier, power = null) => {
+      if (power) await tap(`.race-power[data-power="${power}"]`);
+      const st = await state();
+      const answers = [0, 2, 2, 1, 1, 8, 4];
+      const target = answers[tier];
+      if (st.question.choices) {
+        await page.locator('.race-options button').nth(target).tap();
+      } else {
+        const diff = target - st.question.value;
+        const dir = diff > 0 ? 'Increase' : 'Decrease';
+        for (let i = 0; i < Math.abs(diff); i++) await tap(`[aria-label="${dir} setting"]`);
+      }
+      await tap('.race-submit');
+      await page.evaluate(() => window.advanceTime?.(1250));
+    };
+    const missChemRed = async () => {
+      const st = await state();
+      if (st.question.choices) {
+        // Pick an option whose text is neither Chalk/Marble/Limestone nor Fine powder nor Turns milky
+        const idx = st.question.choices.findIndex(c => c.includes('Table salt') || c.includes('lump') || c.includes('Stays clear'));
+        await page.locator('.race-options button').nth(Math.max(0, idx)).tap();
+      } else {
+        const dir = st.question.value > st.question.min ? 'Decrease' : 'Increase';
+        await tap(`[aria-label="${dir} setting"]`);
+      }
+      await tap('.race-submit');
+      await page.evaluate(() => window.advanceTime?.(1250));
+    };
+
+    // Yellow 0->1, Red misses; Yellow 1->2, Red misses; Yellow 2->3 (Shield), Red misses;
+    // Yellow 3->4, Red misses; Yellow 4->5 (Ice), Red misses (thaws); Yellow 5->6, Red misses; Yellow 6->7 (WIN!)
+    for (let tier = 0; tier < 7; tier++) {
+      const power = tier === 2 ? 'shield' : tier === 4 ? 'ice' : null;
+      await solveChemYellow(tier, power);
+      if (tier < 6) {
+        await tap('.race-continue');
+        await missChemRed();
+        await tap('.race-continue');
+      }
+    }
+
+    const won = await state();
+    assert.equal(won.winner, 0, 'Yellow should reach Tier-7 summit victory');
+    assert.deepEqual(won.board, [7, 0]);
+    await page.evaluate(() => window.advanceTime?.(450));
+    const compilesAfterVictory = await page.evaluate(() => window.__shaderLinkCount);
+    assert.equal(
+      compilesAfterVictory,
+      compilesAfterMount,
+      `Expected 0 lazy shader compilations across Shield, Ice & Tier-7 Victory, got +${compilesAfterVictory - compilesAfterMount}`,
+    );
+
+    // Rematch resets cleanly back to tier 0 with winner === null
+    await page.locator('button', { hasText: 'Race again' }).tap();
+    const restarted = await state();
+    assert.equal(restarted.winner, null);
+    assert.deepEqual(restarted.board, [0, 0]);
+    assert.deepEqual(errors, [], `Console/page errors during Summit Victory: ${errors.join(' | ')}`);
+    await context.close();
+  });
+
   console.log(`\nMobile UI verification: ${passed} passed, 0 failed.`);
 } finally {
   if (browser) await browser.close().catch(() => {});
