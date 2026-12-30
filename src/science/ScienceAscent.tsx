@@ -14,6 +14,10 @@ import { PHYSICS, Physics } from './Physics';
 import { CHEMISTRY, Chemistry } from './Chemistry';
 import { BIOLOGY, Biology } from './Biology';
 import { OPTICS, Optics } from './Optics';
+import physicsArt from './art/physics.webp';
+import chemistryArt from './art/chemistry.webp';
+import biologyArt from './art/microscope.webp';
+import opticsArt from './art/beacon.webp';
 import './science.css';
 
 const Race = lazy(() => import('./race/Race'));
@@ -27,18 +31,22 @@ const MODES = [
 const WORLDS = {
   physics: {
     title: 'Sky Launcher', subject: 'Physics', puzzles: PHYSICS, Scene: Physics, Icon: Atom,
+    art: physicsArt, artPos: 'center 45%',
     links: 'Ballistic arcs · Bungee · Winch',
   },
   chemistry: {
     title: 'Crystal Lift', subject: 'Chemistry', puzzles: CHEMISTRY, Scene: Chemistry, Icon: FlaskConical,
+    art: chemistryArt, artPos: 'center 48%',
     links: 'Crystal stairs · Gas pipe · Lift gantry',
   },
   biology: {
     title: 'Fern Hollow', subject: 'Biology', puzzles: BIOLOGY, Scene: Biology, Icon: Leaf,
+    art: biologyArt, artPos: 'center 42%',
     links: 'Bio-canopy · Double-helix arch',
   },
   optics: {
     title: 'Cloud Beacon', subject: 'Optics', puzzles: OPTICS, Scene: Optics, Icon: Sparkles,
+    art: opticsArt, artPos: 'center 36%',
     links: 'Photonic bridge · Prismatic stairs',
   },
 };
@@ -248,10 +256,15 @@ export default function ScienceAscent({ muted, toggleMute, onLeave, grantPoints,
           const WorldIcon = WORLDS[id].Icon;
           return <button key={id} id={'island-' + id} className={'sa-island sa-card-' + id} onClick={() => play(id)}>
             <span className="sa-card-art" aria-hidden="true">
-              <span className="sa-card-steps">
-                <i /><i /><i /><i /><i />
-              </span>
-              <span className="sa-card-emblem"><WorldIcon size={28} /></span>
+              <img
+                src={WORLDS[id].art}
+                alt=""
+                draggable={false}
+                decoding="async"
+                className="sa-card-img"
+                style={{ objectPosition: WORLDS[id].artPos }}
+              />
+              <span className="sa-card-emblem"><WorldIcon size={18} /></span>
             </span>
             <span className="sa-island-name">
               <span className="sa-label">{WORLDS[id].subject}</span>

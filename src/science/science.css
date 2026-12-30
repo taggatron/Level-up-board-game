@@ -75,37 +75,30 @@
 .sa-card-biology { --card-accent: #34d399 }
 .sa-card-optics { --card-accent: #38bdf8 }
 .sa-card-art {
-  position: relative; height: clamp(82px, 13vh, 126px); border-radius: 15px; overflow: hidden;
-  display: flex; align-items: center; justify-content: space-between; padding: 12px 14px;
-  background:
-    radial-gradient(circle at 80% 25%, color-mix(in srgb, var(--card-accent) 26%, transparent), transparent 62%),
-    linear-gradient(145deg, rgba(8, 16, 28, 0.94), rgba(14, 29, 48, 0.84));
-  border: 1px solid color-mix(in srgb, var(--card-accent) 30%, transparent);
+  position: relative; width: 100%; aspect-ratio: 16 / 9; min-height: 84px; max-height: 164px;
+  border-radius: 15px; overflow: hidden; padding: 0;
+  background: linear-gradient(145deg, rgba(8, 16, 28, 0.94), rgba(14, 29, 48, 0.84));
+  border: 1px solid color-mix(in srgb, var(--card-accent) 36%, rgba(255, 255, 255, 0.12));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
-.sa-card-steps {
-  display: flex; align-items: flex-end; gap: 5px; height: 100%; padding-bottom: 4px;
+.sa-card-art::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(4, 10, 22, 0.02) 45%, rgba(4, 10, 22, 0.54) 100%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--card-accent) 22%, transparent);
+  border-radius: inherit;
 }
-.sa-card-steps i {
-  display: block; width: 14px; border-radius: 4px 4px 2px 2px;
-  background: linear-gradient(180deg, rgba(122, 234, 232, 0.72), rgba(20, 122, 130, 0.52));
-  border: 1px solid rgba(180, 248, 246, 0.55);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--card-accent) 32%, transparent);
-}
-.sa-card-steps i:nth-child(1) { height: 22% }
-.sa-card-steps i:nth-child(2) { height: 38% }
-.sa-card-steps i:nth-child(3) { height: 56% }
-.sa-card-steps i:nth-child(4) { height: 74% }
-.sa-card-steps i:nth-child(5) {
-  height: 92%;
-  border-top: 2px solid #fbbf24;
-  box-shadow: 0 0 14px rgba(251, 191, 36, 0.45);
+.sa-card-img {
+  width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none;
+  transition: transform .36s ease;
 }
 .sa-card-emblem {
-  width: 50px; height: 50px; border-radius: 14px; display: grid; place-items: center;
+  position: absolute; right: 8px; bottom: 8px; z-index: 1;
+  width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center;
   color: var(--card-accent);
-  background: color-mix(in srgb, var(--card-accent) 14%, rgba(6, 12, 22, 0.8));
-  border: 1px solid color-mix(in srgb, var(--card-accent) 45%, transparent);
-  box-shadow: 0 0 22px color-mix(in srgb, var(--card-accent) 26%, transparent);
+  background: rgba(6, 12, 24, 0.78);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  border: 1px solid color-mix(in srgb, var(--card-accent) 52%, transparent);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), 0 0 16px color-mix(in srgb, var(--card-accent) 24%, transparent);
 }
 .sa-island-name {
   display: flex; flex-direction: column; align-items: flex-start; gap: 3px; flex: 1;
@@ -125,6 +118,7 @@
     border-color: var(--card-accent);
     box-shadow: 0 18px 42px rgba(0, 0, 0, 0.62), 0 0 26px color-mix(in srgb, var(--card-accent) 25%, transparent);
   }
+  .sa-island:hover .sa-card-img, .sa-island:focus-visible .sa-card-img { transform: scale(1.06) }
   .sa-icon:hover { border-color: var(--gold) }
   .sa-btn:hover:not(:disabled), .sa-power:hover:enabled { filter: brightness(1.15) }
 }
@@ -253,9 +247,9 @@
   .sa-atlas { gap: 14px; padding: 1vh 0 }
   .sa-islands { grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%,630px); gap: 10px }
   .sa-island { padding: 11px; gap: 8px; border-radius: 18px }
-  .sa-card-art { height: 74px; padding: 9px 10px; border-radius: 12px }
-  .sa-card-steps i { width: 10px }
-  .sa-card-emblem { width: 40px; height: 40px; border-radius: 11px }
+  .sa-card-art { aspect-ratio: 16 / 10; height: auto; min-height: 76px; max-height: 112px; padding: 0; border-radius: 12px }
+  .sa-card-emblem { width: 28px; height: 28px; border-radius: 9px; right: 6px; bottom: 6px }
+  .sa-card-emblem svg { width: 15px; height: 15px }
   .sa-island-name strong { font-size: clamp(0.98rem,4.2vw,1.28rem) }
   .sa-card-links { font-size: .7rem }
   .sa-title h1 { font-size: clamp(2.1rem,8.8vw,3.6rem) }
@@ -354,13 +348,13 @@
   .sa-atlas-select { padding-block:.5vh; gap:1.5vh }
   .sa-atlas-select .sa-title h1 { font-size:clamp(1.85rem,6.5vh,3.1rem) }
   .sa-atlas-select .sa-title p { margin-top:4px }
-  .sa-card-art { height: 72px }
+  .sa-card-art { height: 80px; aspect-ratio: auto; min-height: 0; max-height: none }
 }
 @media (max-height:525px) and (orientation:landscape) {
   .sa-atlas-select .sa-title { display:none }
   .sa-mode-switch { width:max-content; max-width:100%; padding:2px }
   .sa-mode-switch button { padding:4px 12px; flex-direction:row; font-size:.82rem; min-height:36px }
-  .sa-card-art { height: 56px; padding: 8px }
+  .sa-card-art { height: clamp(68px, 24vh, 108px); aspect-ratio: auto; min-height: 0; max-height: none; padding: 0 }
   .sa-card-links { display: none }
   .sa-island { padding: 9px; gap: 6px }
   .sa-atlas-select { padding-block:0; gap:1.2vh }

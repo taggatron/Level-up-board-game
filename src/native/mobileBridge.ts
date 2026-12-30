@@ -6,7 +6,7 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
 
 export const APP_VERSION = '1.0.0';
-export const APP_BUILD = '5';
+export const APP_BUILD = '6';
 
 export interface ShareResult {
   ok: boolean;
