@@ -14,16 +14,22 @@ export type MaterialSet = Record<Finish, T.Material> & {
 };
 
 export type LinkKind =
-  | 'projectile'
+  | 'rail_launch'
+  | 'gate_flight'
   | 'bungee_cable'
-  | 'winch_ramp'
-  | 'crystal_stairs'
-  | 'pipe_stairs'
-  | 'lift_gantry'
-  | 'garden_stairs'
-  | 'helix_bridge'
-  | 'hinged_bridge'
-  | 'prism_stairs';
+  | 'winch_cable'
+  | 'gas_tube'
+  | 'siphon_tube'
+  | 'fizz_manifold'
+  | 'pneumatic_lift'
+  | 'leaf_conveyor'
+  | 'sun_conveyor'
+  | 'slide_conveyor'
+  | 'helix_conduit'
+  | 'light_reflection'
+  | 'rainbow_beam'
+  | 'focused_beam'
+  | 'beacon_beam';
 
 // Diagonal 5-tier ascent centered cleanly around the middle tier (tier 2)
 // so all 5 levels fit simultaneously on one screen across mobile and desktop.
@@ -35,6 +41,9 @@ export const PLATFORM_BASE_HALF_W = 1.24;
 export const PLATFORM_BASE_HALF_D = 0.94;
 export const PLATFORM_TOP_HALF_W = 1.02;
 export const PLATFORM_TOP_HALF_D = 0.72;
+
+export const APPARATUS_OFFSET_Z = -0.20;
+export const APPARATUS_SCALE = 0.74;
 
 const pi = Math.PI, tau = 2 * pi;
 const gold = 0xf4b644, brass = 0xc58834, glint = 0xffe48f, ivory = 0xf4f7fb;
@@ -109,54 +118,79 @@ export function createMaterialSet(useClearcoat = true): MaterialSet {
   };
 }
 
-// Physical link layout per island across the 4 stage transitions (0->1 through 3->4).
-// Open-space gaps are reserved strictly for projectile game-mechanic transfers.
+// Bespoke apparatus-driven transitions per island across all 4 climbs (0->1 through 3->4).
+// Zero generic staircases, ladders, or ramps — every tier links through real scientific mechanics.
 const COURSE_LINKS: Record<Island, readonly LinkKind[]> = {
   physics: [
-    'projectile',     // 0 -> 1: Launch rail (ballistic projectile across open space)
-    'projectile',     // 1 -> 2: Flight gate (horizontal projectile flight across open space)
-    'bungee_cable',   // 2 -> 3: Bungee line (laser-tensioned chrome pylon suspension cableway)
-    'winch_ramp',     // 3 -> 4: Summit winch -> Summit (frosted glass ramp + twin hoist cables)
+    'rail_launch',      // 0 -> 1: Launch rail (counter fires from spring barrel across open space)
+    'gate_flight',      // 1 -> 2: Flight gate (counter shoots through bullseye gate into bungee cradle)
+    'bungee_cable',     // 2 -> 3: Bungee line (open-air elastic bungee cableway, zero stepping slats)
+    'winch_cable',      // 3 -> 4: Summit winch -> Summit (aerial twin-cable winch hoist, zero ramp)
   ],
   chemistry: [
-    'crystal_stairs', // 0 -> 1: Gas source -> Lost mass (frosted crystal stairs + neon rails)
-    'pipe_stairs',    // 1 -> 2: Lost mass -> Faster fizz (+ glowing borosilicate CO2 conduit)
-    'lift_gantry',    // 2 -> 3: Faster fizz -> Lift work (pneumatic holo-elevator gantry)
-    'crystal_stairs', // 3 -> 4: Lift work -> Summit (grand illuminated crystal summit stairs)
+    'gas_tube',         // 0 -> 1: Gas source -> Lost mass (transparent borosilicate CO2 delivery tube)
+    'siphon_tube',      // 1 -> 2: Lost mass -> Faster fizz (arched escaping-gas glass siphon tube)
+    'fizz_manifold',    // 2 -> 3: Faster fizz -> Lift work (pressurized glass fizz manifold conduit)
+    'pneumatic_lift',   // 3 -> 4: Lift work -> Summit (open-air CO2 pneumatic glass piston elevator)
   ],
   biology: [
-    'garden_stairs',  // 0 -> 1: Dark start -> Lamp array (bioluminescent frosted-glass canopy steps)
-    'helix_bridge',   // 1 -> 2: Lamp array -> Iodine screen (double-helix bio-arch bridge)
-    'garden_stairs',  // 2 -> 3: Iodine screen -> Starch meter (chloroplast pulse causeway)
-    'helix_bridge',   // 3 -> 4: Starch meter -> Summit (grand golden-emerald double-helix arch)
+    'leaf_conveyor',    // 0 -> 1: Dark start -> Lamp array (leaf-morph pluck onto animated lab conveyor)
+    'sun_conveyor',     // 1 -> 2: Lamp array -> Iodine screen (sunlit leaf pluck onto grow-light conveyor)
+    'slide_conveyor',   // 2 -> 3: Iodine screen -> Starch meter (glass microscope-slide carrier rail)
+    'helix_conduit',    // 3 -> 4: Starch meter -> Summit (floating bioluminescent double-helix DNA spiral)
   ],
   optics: [
-    'hinged_bridge',  // 0 -> 1: First mirror -> Prism (hinged chrome-gold photonic drawbridge)
-    'prism_stairs',   // 1 -> 2: Prism -> Lens rack (7-colour prismatic refraction glass treads)
-    'hinged_bridge',  // 2 -> 3: Lens rack -> Beacon (laser relay hinged drawbridge)
-    'prism_stairs',   // 3 -> 4: Beacon -> Summit (grand beacon cyan-gold optical stairs)
+    'light_reflection', // 0 -> 1: First mirror -> Prism (direct reflected light beam, no bridge/stairs)
+    'rainbow_beam',     // 1 -> 2: Prism -> Lens rack (7-colour prismatic refraction beam fan, no stairs)
+    'focused_beam',     // 2 -> 3: Lens rack -> Beacon (converging rays through mid-air real focus)
+    'beacon_beam',      // 3 -> 4: Beacon -> Summit (volumetric lighthouse searchlight beam to Summit)
   ],
 };
+
+const OPEN_SPACE_KINDS = new Set<LinkKind>(['rail_launch', 'gate_flight']);
+const APPARATUS_CONDUIT_KINDS = new Set<LinkKind>([
+  'light_reflection', 'rainbow_beam', 'focused_beam', 'beacon_beam',
+  'gas_tube', 'siphon_tube', 'fizz_manifold', 'helix_conduit',
+]);
 
 export function tierPosition(tier: number): T.Vector3 {
   const u = tier - SUMMIT / 2;
   return new T.Vector3(u * TIER_STEP_X, u * TIER_STEP_Y, u * TIER_STEP_Z);
 }
 
+export function apparatusPoint(
+  tier: number,
+  lx: number,
+  ly: number,
+  lz: number,
+  target = new T.Vector3(),
+): T.Vector3 {
+  const p = tierPosition(tier);
+  return target.set(
+    p.x + lx * APPARATUS_SCALE,
+    p.y + ly * APPARATUS_SCALE,
+    p.z + APPARATUS_OFFSET_Z + lz * APPARATUS_SCALE,
+  );
+}
+
 export function linkKind(island: Island, fromTier: number): LinkKind {
-  return COURSE_LINKS[island][fromTier] ?? 'projectile';
+  return COURSE_LINKS[island][fromTier] ?? 'rail_launch';
 }
 
 export function isPhysicalLink(island: Island, fromTier: number): boolean {
-  return fromTier >= 0 && fromTier < SUMMIT && linkKind(island, fromTier) !== 'projectile';
+  return fromTier >= 0 && fromTier < SUMMIT && !OPEN_SPACE_KINDS.has(linkKind(island, fromTier));
+}
+
+export function isApparatusConduit(kind: LinkKind): boolean {
+  return APPARATUS_CONDUIT_KINDS.has(kind);
 }
 
 export function courseLinks(island: Island): readonly LinkKind[] {
   return COURSE_LINKS[island];
 }
 
-// Group physically linked platforms into shared floating clusters so bridges stay
-// rigidly bolted while unlinked projectile platforms hover independently in space.
+// Group linked platforms into shared floating clusters so conduits, conveyors,
+// and cables stay rigidly aligned while unlinked projectile platforms hover freely.
 export function deckClusterIds(island: Island): number[] {
   const clusters: number[] = [0];
   let id = 0;
@@ -177,6 +211,88 @@ export function linkEndpoints(fromTier: number): { start: T.Vector3; end: T.Vect
   return { start, end, side: 1 };
 }
 
+// Exact world-space start/end (and optional quadratic Bezier apex) for every bespoke transition.
+export function linkAnchors(island: Island, fromTier: number): {
+  start: T.Vector3;
+  end: T.Vector3;
+  control?: T.Vector3;
+} {
+  const kind = linkKind(island, fromTier);
+  if (kind === 'light_reflection') {
+    return {
+      start: apparatusPoint(0, -0.30, 0.442, 0),
+      end: apparatusPoint(1, -0.44, 0.82, 0),
+    };
+  }
+  if (kind === 'rainbow_beam') {
+    return {
+      start: apparatusPoint(1, -0.06, 0.82, 0),
+      end: apparatusPoint(2, 0.0, 0.92, 0),
+    };
+  }
+  if (kind === 'focused_beam') {
+    return {
+      start: apparatusPoint(2, 0.0, 0.92, 0),
+      end: apparatusPoint(3, -0.62, 1.213, 0),
+    };
+  }
+  if (kind === 'beacon_beam') {
+    return {
+      start: apparatusPoint(3, 0.29, 1.211, 0),
+      end: apparatusPoint(4, 0.0, 1.36, 0),
+    };
+  }
+  if (kind === 'gas_tube') {
+    // Terminates cleanly at the overhead CO2 collector bell-hood (y = 1.26) above L1's open tilting balance pan
+    const start = apparatusPoint(0, -0.61, 1.30, -0.024);
+    const end = apparatusPoint(1, -0.745, 1.26, -0.08);
+    const control = start.clone().lerp(end, 0.5).add(new T.Vector3(0.06, 0.52, 0.08));
+    return { start, end, control };
+  }
+  if (kind === 'siphon_tube') {
+    const start = apparatusPoint(1, -0.745, 1.28, -0.08);
+    const end = apparatusPoint(2, -0.24, 1.25, 0);
+    const control = start.clone().lerp(end, 0.5).add(new T.Vector3(-0.08, 0.56, 0.05));
+    return { start, end, control };
+  }
+  if (kind === 'fizz_manifold') {
+    const start = apparatusPoint(2, -0.24, 1.25, 0);
+    const end = apparatusPoint(3, -0.48, 1.30, -0.024);
+    const control = start.clone().lerp(end, 0.5).add(new T.Vector3(0.10, 0.52, -0.04));
+    return { start, end, control };
+  }
+  if (kind === 'helix_conduit') {
+    const start = apparatusPoint(3, 0.04, 1.32, 0);
+    const end = apparatusPoint(4, 0.0, 1.36, 0);
+    const control = start.clone().lerp(end, 0.5).add(new T.Vector3(0, 0.34, 0));
+    return { start, end, control };
+  }
+  const { start, end } = linkEndpoints(fromTier);
+  return { start, end };
+}
+
+// Exterior crest waypoint strictly outside the upper platform's obsidian slab (x = b.x - 1.54 < b.x - 1.24)
+// so conveyors, slide rails, pneumatic lifts, and aerial winches rise clear of the upper deck and deliver horizontally on top.
+export const EXTERIOR_SPLIT_U = 0.72;
+export function exteriorKneePoint(fromTier: number, target = new T.Vector3()): T.Vector3 {
+  const b = tierPosition(fromTier + 1);
+  return target.set(b.x - 1.54, b.y, b.z - 0.14);
+}
+
+// Optics L0 mirror-to-prism horizontal yaw & exact incidence angle (aiming straight into L1 prism).
+export const OPTICS_MIRROR_YAW = Math.atan2(
+  -TIER_STEP_Z,
+  TIER_STEP_X + (-0.44 - -0.30) * APPARATUS_SCALE,
+);
+export const OPTICS_MIRROR_AIM_RAD = Math.atan2(
+  Math.hypot(TIER_STEP_X + (-0.44 - -0.30) * APPARATUS_SCALE, -TIER_STEP_Z),
+  TIER_STEP_Y + (0.82 - 0.442) * APPARATUS_SCALE,
+) * 0.5;
+// Exact normalized setting value (0..1) that centers Optics L3's sliding converging lens at x = -0.62 on focused_beam.
+export const OPTICS_L3_ALIGN_VALUE = (-0.62 + 0.91) / 0.54;
+// Exact normalized setting value (0..1) that centers Physics L1's sliding Flight Gate ring at x = 0.72 on gate_flight.
+export const PHYSICS_L1_GATE_ALIGN_VALUE = 0.114 / 0.244;
+
 export function linkFrame(fromTier: number) {
   const { start, end, side } = linkEndpoints(fromTier);
   const dx = end.x - start.x, rise = end.y - start.y, dz = end.z - start.z;
@@ -188,25 +304,63 @@ export function linkFrame(fromTier: number) {
 }
 
 export function bungeeAnchorPoint(fromTier: number, target = new T.Vector3()): T.Vector3 {
-  const { start, end } = linkEndpoints(fromTier);
-  const dx = end.x - start.x, dz = end.z - start.z;
-  const len = Math.hypot(dx, dz) || 1;
-  return target.set(end.x + (dx / len) * 0.02, end.y + 1.08, end.z + (dz / len) * 0.02);
+  const { end } = linkEndpoints(fromTier);
+  return target.set(end.x, end.y + 1.08, end.z);
 }
 
+export function winchPulleyPoint(fromTier: number, target = new T.Vector3()): T.Vector3 {
+  const { end } = linkEndpoints(fromTier);
+  return target.set(end.x, end.y + 1.06, end.z);
+}
+
+function evalQuadBezier(p0: T.Vector3, p1: T.Vector3, p2: T.Vector3, t: number, out: T.Vector3): T.Vector3 {
+  const omt = 1 - t;
+  return out.set(
+    omt * omt * p0.x + 2 * omt * t * p1.x + t * t * p2.x,
+    omt * omt * p0.y + 2 * omt * t * p1.y + t * t * p2.y,
+    omt * omt * p0.z + 2 * omt * t * p1.z + t * t * p2.z,
+  );
+}
+
+const _kneeScratch = new T.Vector3();
 export function linkSurfacePoint(island: Island, fromTier: number, u: number, target = new T.Vector3()): T.Vector3 {
   const t = T.MathUtils.clamp(u, 0, 1);
-  const { start, end } = linkEndpoints(fromTier);
-  target.lerpVectors(start, end, t);
   const kind = linkKind(island, fromTier);
-  if (kind === 'bungee_cable') {
-    target.y -= 0.11 * Math.sin(t * pi);
-    target.y += 0.04;
-  } else if (kind === 'hinged_bridge' || kind === 'winch_ramp' || kind === 'helix_bridge') {
-    target.y += 0.055;
-  } else if (kind !== 'projectile') {
-    target.y += 0.08;
+  const { start, end, control } = linkAnchors(island, fromTier);
+  if (control) {
+    return evalQuadBezier(start, control, end, t, target);
   }
+  if (kind === 'bungee_cable') {
+    target.lerpVectors(start, end, t);
+    target.y += 0.44 + 0.56 * Math.sin(t * pi);
+    return target;
+  }
+  if (
+    kind === 'leaf_conveyor' ||
+    kind === 'sun_conveyor' ||
+    kind === 'slide_conveyor' ||
+    kind === 'pneumatic_lift' ||
+    kind === 'winch_cable'
+  ) {
+    exteriorKneePoint(fromTier, _kneeScratch);
+    if (t <= EXTERIOR_SPLIT_U) {
+      const s = t / EXTERIOR_SPLIT_U;
+      target.lerpVectors(start, _kneeScratch, s);
+      if (kind === 'winch_cable') target.y += 0.146 + 0.06 * s;
+      else if (kind === 'leaf_conveyor' || kind === 'sun_conveyor') target.y += 0.068;
+      else if (kind === 'slide_conveyor') target.y += 0.092;
+      else target.y += 0.084; // pneumatic_lift
+    } else {
+      const s = (t - EXTERIOR_SPLIT_U) / (1 - EXTERIOR_SPLIT_U);
+      target.lerpVectors(_kneeScratch, end, s);
+      if (kind === 'winch_cable') target.y += 0.206;
+      else if (kind === 'leaf_conveyor' || kind === 'sun_conveyor') target.y += 0.068;
+      else if (kind === 'slide_conveyor') target.y += 0.092;
+      else target.y += 0.084; // pneumatic_lift
+    }
+    return target;
+  }
+  target.lerpVectors(start, end, t);
   return target;
 }
 
@@ -656,11 +810,19 @@ function physics({ root, b, lit }: Rig, tier: number): Motion {
       s.rod([0, 0, 0], [0, .218 * scale, 0], .032, red, .005);
       s.ball([0, 0, 0], .04, brass);
     });
+    // Open luminous flight-gate hoop oriented obliquely along the launch-to-L2 ballistic trajectory!
     const gate = tier === 1 ? part(root, [0, 0, 0], s => {
-      stand(s, .72, -.04, .94);
-      [gold, red, ivory, red, ivory, red].forEach((c, i) => s.rod([.72, 1, .03 + .02 * i],
-        [.72, 1, .05 + .02 * i], .40 - .072 * i, c, .40 - .072 * i, 28));
+      stand(s, .72, -.04, .66);
+      const gateQ = rotation([0, 1, 0], 0.56);
+      s.shape(new T.TorusGeometry(.36, .042, 10, 28), [.72, 1.0, .04], [1, 1, 1], gold, gateQ, 'metal');
+      s.shape(new T.TorusGeometry(.30, .030, 8, 28), [.72, 1.0, .04], [1, 1, 1], red, gateQ, 'satin');
+      s.shape(new T.TorusGeometry(.24, .022, 8, 28), [.72, 1.0, .04], [1, 1, 1], ivory, gateQ, 'satin');
     }) : null;
+    if (gate) {
+      part(gate, [.72, 1.0, .04], s => {
+        s.shape(new T.TorusGeometry(.195, .016, 8, 24), [0, 0, 0], [1, 1, 1], aqua, rotation([0, 1, 0], 0.56));
+      }, 'lit');
+    }
     if (!gate) {
       b.rod([side(.49), .28, .28], [side(.49), .28, .355], .099, gold);
       lit.ball([side(.49), .28, .36], .078, red);
@@ -668,7 +830,10 @@ function physics({ root, b, lit }: Rig, tier: number): Motion {
     return (value, effect) => {
       const kick = Math.sin(effect * pi);
       needle.rotation.z = 1.28 - value * 2.56;
-      if (gate) gate.position.x = value * .244 - .114;
+      if (gate) {
+        const lock = Math.min(1, effect * 3.5);
+        gate.position.x = T.MathUtils.lerp(value * .244 - .114, 0, lock);
+      }
       barrel.rotation.z = (gate ? .23 : 0) + kick * .18;
       coil.scale.x = .93 - value * .46 * (1 - kick);
     };
@@ -687,7 +852,7 @@ function physics({ root, b, lit }: Rig, tier: number): Motion {
       ball.position.y = 1.29 - .62 * net.scale.y + Math.sin(pi * effect) * .35;
     };
   }
-  // Tier 3: Summit winch drum
+  // Tier 3: Summit winch drum (crank mounted on open left flank so right winch boarding stays 100% clear)
   for (const x of [-.51, .51]) {
     stand(b, x, 0, .86);
     b.rod([x, .83, -.29], [x, .83, .29], .16, teal);
@@ -697,9 +862,9 @@ function physics({ root, b, lit }: Rig, tier: number): Motion {
     s.rod([-.62, 0, 0], [.62, 0, 0], .24, teal, .24, 20);
     for (const x of [-.46, .46]) s.rod([x - .055, 0, 0], [x + .055, 0, 0], .36, glint, .36, 20);
     for (let i = -4; i <= 4; i++) s.rod([i * .085, 0, 0], [i * .085 + .062, 0, 0], .268, ivory, .268, 18);
-    s.rod([.62, 0, 0], [.82, 0, 0], .063, gold);
-    s.rod([.82, 0, 0], [.82, .39, 0], .056, gold);
-    s.rod([.82, .39, 0], [1.08, .39, 0], .088, red);
+    s.rod([-.62, 0, 0], [-.82, 0, 0], .063, gold);
+    s.rod([-.82, 0, 0], [-.82, .39, 0], .056, gold);
+    s.rod([-.82, .39, 0], [-1.06, .39, 0], .088, red);
   });
   return (value, effect) => { winch.rotation.x = .6 + (value + effect) * tau; };
 }
@@ -718,13 +883,21 @@ function vessel({ b, glass }: Rig, x: number, z: number, h: number, r: number, c
 
 // 4 curated Chemistry stages: 0 Gas source, 1 Lost mass, 2 Faster fizz, 3 Lift work
 function chemistry(rig: Rig, tier: number): Motion {
-  const { root, b, glass } = rig;
+  const { root, b, glass, lit } = rig;
   if (tier === 1) {
-    // Lost mass balance
+    // Lost mass open balance + overhead glass CO2 collector hood cleanly above full pan travel
     b.disk([0, .07, 0], .367, .14, slate, .367, 20, 'metal');
     b.disk([0, .149, 0], .31, .06, glint, .31, 20, 'metal');
-    b.rod([0, .15, 0], [0, 1.18, 0], .105, gold, .058);
+    b.rod([0, .15, 0], [0, 1.32, 0], .105, gold, .054);
     b.rod([0, 1.09, 0], [0, 1.09, .11], .161, glint);
+    // Overhead brass arm & transparent glass fume-collector bell above left pan (y = 1.15..1.30 > max pan height 1.05)
+    b.rod([0, 1.31, 0], [-.745, 1.31, -.08], .028, gold, .024, 8, 'metal');
+    b.ball([0, 1.31, 0], .056, glint, 'metal');
+    glass.rod([-.745, 1.15, -.08], [-.745, 1.29, -.08], .23, 0xbef7ff, .095, 18);
+    b.hoop([-.745, 1.15, -.08], .23, .016, glint, true, 'metal');
+    b.disk([-.745, 1.28, -.08], .105, .055, gold, .105, 14, 'metal');
+    glass.rod([-.745, .86, -.08], [-.745, 1.16, -.08], .085, 0xc4faf8, .16, 12);
+    lit.ball([-.745, 1.20, -.08], .032, 0xffdae8);
     const lever = part(root, [0, 1.09, -.08], s => {
       s.box([0, 0, 0], [1.56, .101, .12], teal);
       for (const sign of [-1, 1]) s.ball([sign * .745, 0, 0], .092, glint);
@@ -834,10 +1007,12 @@ function plant(b: Batch, x: number, z: number, k: number) {
 function biology(rig: Rig, tier: number): Motion {
   const { root, b } = rig;
   if (tier === 0 || tier === 1) {
-    const offset = tier === 1 ? -.18 : 0;
+    const offset = tier === 1 ? -.10 : 0;
     const pot = part(root, [offset, 0, 0], s => plant(s, 0, 0, tier === 0 ? 1.0 : .86));
-    stand(b, .765, -.123, 1.505);
-    b.rod([.765, 1.505, -.123], [offset, 1.505, -.123], .047, gold);
+    // Mount lamp stand on the LEFT (-X) side of the plant so the plucked leaf has an unobstructed right-hand path onto the conveyor!
+    const standX = tier === 1 ? -.76 : -.74;
+    stand(b, standX, -.123, 1.505);
+    b.rod([standX, 1.505, -.123], [offset, 1.505, -.123], .047, gold);
     b.rod([offset, 1.5, -.123], [offset, 1.39, 0], .063, brass);
     b.rod([offset, 1.31, 0], [offset, 1.467, 0], .391, tier ? teal : slate, .148);
     b.disk([offset, 1.304, 0], .398, .049, gold);
@@ -903,64 +1078,89 @@ function optics({ b, root, lit, glass }: Rig, tier: number): Motion {
   if (tier === 0) {
     const x = -.30, y = .442;
     stand(b, x, 0, y);
-    stand(b, -.84, -.053, 1.426);
-    b.rod([-.84, 1.426, -.053], [x, 1.426, 0], .051, gold);
+    stand(b, -.84, -.053, 1.32);
+    // Horizontal arm mounts into the side of the light beam generator so the top intake stays wide open
+    b.rod([-.84, 1.32, -.053], [x - .155, 1.32, 0], .048, gold);
     b.disk([x, 1.313, 0], .171, .286, ivory);
     b.disk([x, 1.181, 0], .183, .083, brass);
+    // Open beveled intake funnel & glowing portal ring on top of the light beam generator
+    b.hoop([x, 1.462, 0], .178, .026, glint, true, 'metal');
+    b.disk([x, 1.454, 0], .156, .016, ink, .156, 20, 'satin');
+    lit.hoop([x, 1.468, 0], .140, .014, 0xffee83, true);
     lit.disk([x, 1.12, 0], .15, .047, 0xffee83);
-    lit.rod([x, y, 0], [x, 1.12, 0], .026, 0xffed6e);
-    const mirror = part(root, [x, y, 0], s => {
+    lit.rod([x, y, 0], [x, 1.12, 0], .028, 0xffed6e);
+    // Align mirror & interactive reflected ray in the vertical plane aimed directly at L1's glass prism
+    const aimFrame = new T.Group();
+    aimFrame.position.set(x, y, 0);
+    aimFrame.rotation.y = OPTICS_MIRROR_YAW;
+    root.add(aimFrame);
+    const mirror = part(aimFrame, [0, 0, 0], s => {
       s.box([0, -.051, 0], [.731, .104, .385], gold);
       s.box([0, .011, 0], [.69, .036, .364], 0xc6faff);
       s.ball([0, -.051, .195], .069, brass);
       for (let i = 0; i < 5; i++) s.disk([0, .109 + i * .123, 0], .014, .066, aqua, .014, 6);
     });
-    const ray = part(root, [x, y, 0], s => {
-      s.rod([0, 0, 0], [0, 1.075, 0], .028, 0xffeb69);
-      s.ball([0, 1.075, 0], .066, 0xfffbc2);
+    // Interactive aiming ray: visible ONLY while the player turns the mirror away from the prism aim line (zero dual-beam overlap!)
+    const ray = part(aimFrame, [0, 0, 0], s => {
+      s.rod([0, 0, 0], [0, 1.55, 0], .028, 0xffef78, .016, 10);
     }, 'lit');
     return (value, effect) => {
-      const incidence = 90 * value * pi / 180;
+      const rawInc = 90 * value * pi / 180;
+      const lock = Math.min(1, effect * 3.5);
+      const incidence = T.MathUtils.lerp(rawInc, OPTICS_MIRROR_AIM_RAD, lock);
       mirror.rotation.z = -incidence;
+      const misaligned = Math.abs(incidence - OPTICS_MIRROR_AIM_RAD) > 0.045 && effect < 0.05;
+      ray.visible = misaligned;
       ray.rotation.z = -2 * incidence;
-      ray.scale.x = 1 + effect;
       ray.scale.y = Math.cos(incidence * 2) < -.39 ? -.39 / Math.cos(incidence * 2) : 1;
     };
   }
   if (tier === 1) {
-    // Faceted glass prism with live rainbow dispersion angled slightly forward (clear of L1->L2 stairs!)
+    // Faceted glass prism on raised optical plinth receiving L0's reflected beam directly & splitting it into L2's lens rack
     const px = -.24;
-    b.disk([px, .08, 0], .58, .16, slate, .34, 20, 'metal');
-    b.disk([px, .18, 0], .54, .054, glint, .31, 20, 'metal');
-    const corners: P[] = [[px - .58, .213, .21], [px + .58, .213, .21], [px, 1.32, .21]];
+    b.disk([px, .09, 0], .58, .18, slate, .34, 20, 'metal');
+    b.disk([px, .22, 0], .42, .12, gold, .26, 20, 'metal');
+    b.disk([px, .31, 0], .54, .054, glint, .31, 20, 'metal');
+    const corners: P[] = [[px - .58, .353, .21], [px + .58, .353, .21], [px, 1.46, .21]];
     for (let i = 0; i < 3; i++) {
       b.rod(corners[i], corners[(i + 1) % 3], .026, 0xb4faff);
       b.ball(corners[i], .042, glint);
     }
-    glass.shape(new T.CylinderGeometry(.68, .68, .42, 3), [px, .59, 0], [1, 1, 1], 0x86ceff,
+    glass.shape(new T.CylinderGeometry(.68, .68, .42, 3), [px, .73, 0], [1, 1, 1], 0x86ceff,
       rotation([1, 0, 0], -pi / 2));
-    lit.rod([px - .76, .68, 0], [px, .68, 0], .040, ivory);
-    const rainbow = part(root, [px + .02, .68, 0], s => {
-      [0xff2746, 0xff9b32, 0xffe974, lime, aqua, 0x64aaff, violet].forEach((c, i) =>
-        s.rod([0, 0, 0], [.88, .36 - i * .115, .18], .018, c, .048, 6));
+    // Internal refracted ray inside the crystal prism bending cleanly with player's selection
+    const internalRay = part(root, [px - .20, .82, 0], s => {
+      s.rod([0, 0, 0], [.38, 0, 0], .034, ivory);
+      s.ball([0, 0, 0], .048, 0xfffbc2);
+      s.ball([.38, 0, 0], .048, 0x4deeea);
     }, 'lit');
-    return (value, effect) => { rainbow.scale.y = .75 + value * .46 + effect * .15; };
+    return (value, effect) => {
+      const bend = (0.5 - value) * 0.28 * (1 - Math.min(1, effect * 2.5));
+      internalRay.rotation.z = bend;
+      internalRay.scale.set(1, 1 + effect * 0.4, 1 + effect * 0.4);
+    };
   }
   if (tier === 2) {
-    // Optical lens rack
+    // Optical lens rack (lenses angled obliquely toward the incoming diagonal prism rainbow beam)
     b.box([0, .092, 0], [1.86, .14, .34], slate, 0, 'metal');
     b.box([0, .174, 0], [1.88, .043, .362], glint, 0, 'metal');
     for (let i = -8; i <= 8; i++) b.box([i * .104, .187, .175], [.018, .019, .055], ink);
+    const lensYaw = rotation([0, 1, 0], 0.42);
     [-.62, 0, .62].forEach((x, i) => {
-      stand(b, x, 0, .508);
-      b.hoop([x, .852, 0], .303, .032, gold);
-      glass.shape(orb, [x, .852, 0], [.299, .299, .066 + .054 * i], 0x87e8ff);
-      b.rod([x - .168, .981, .116], [x - .072, 1.047, .089], .016, ivory);
+      stand(b, x, 0, .576);
+      b.shape(new T.TorusGeometry(.303, .032, 6, 24), [x, .92, 0], [1, 1, 1], gold, lensYaw, 'metal');
+      glass.shape(orb, [x, .92, 0], [.299, .299, .066 + .054 * i], 0x87e8ff, lensYaw);
     });
-    const mark = part(root, [0, .852, 0], s => s.hoop([0, 0, 0], .375, .024, aqua), 'lit');
-    return (value, effect) => { mark.position.x = (value - .5) * 1.24; mark.scale.setScalar(1 + effect * .12); };
+    const mark = part(root, [0, .92, 0], s => {
+      s.shape(new T.TorusGeometry(.375, .024, 6, 24), [0, 0, 0], [1, 1, 1], aqua, lensYaw);
+    }, 'lit');
+    return (value, effect) => {
+      const lock = Math.min(1, effect * 3.5);
+      mark.position.x = T.MathUtils.lerp((value - .5) * 1.24, 0, lock);
+      mark.scale.setScalar(1 + effect * .12);
+    };
   }
-  // Tier 3: Coastal/Orbital Lighthouse Beacon + sliding converging lens
+  // Tier 3: Coastal/Orbital Lighthouse Beacon + sliding converging lens aligned with L2->L3 beam
   const x = .29;
   b.disk([x, .072, 0], .423, .144, slate, .423, 20, 'metal');
   for (let i = 0; i < 4; i++) b.rod([x, .125 + .218 * i, 0], [x, .343 + .218 * i, 0],
@@ -973,15 +1173,27 @@ function optics({ b, root, lit, glass }: Rig, tier: number): Motion {
   glass.disk([x, 1.207, 0], .274, .341, 0xffef92);
   lit.ball([x, 1.211, 0], .148, 0xffec93);
   b.box([x, .245, .36], [.141, .211, .03], teal);
-  const lens = part(root, [-.623, 0, 0], s => {
+  const lens = part(root, [-.62, 0, 0], s => {
     stand(s, 0, 0, .933);
-    s.hoop([0, 1.213, 0], .255, .042, gold);
-    s.shape(orb, [0, 1.213, 0], [.205, .205, .073], aqua);
   });
-  const beam = part(root, [x, 1.211, 0], s => s.rod([0, 0, 0], [1, 0, 0], .082, 0xffec75, .231), 'glass');
+  const lensHead = part(lens, [0, 1.213, 0], s => {
+    s.hoop([0, 0, 0], .255, .042, gold);
+  });
+  part(lensHead, [0, 0, 0], s => {
+    s.shape(orb, [0, 0, 0], [.205, .205, .073], aqua);
+  }, 'glass');
+  lensHead.rotation.y = pi * 0.34;
+  // Rotating internal beacon flare inside the glass lantern (summit searchlight beam handled by beacon_beam)
+  const flare = part(root, [x, 1.211, 0], s => {
+    s.hoop([0, 0, 0], .21, .016, 0xfff3a0, true);
+    s.ball([.17, 0, 0], .038, 0xfffbc2);
+    s.ball([-.17, 0, 0], .038, 0xfffbc2);
+  }, 'lit');
   return (value, effect, time) => {
-    lens.position.x = -.91 + .54 * value;
-    beam.rotation.y = .66 * Math.sin(time) + effect * pi;
+    const lock = Math.min(1, effect * 3.5);
+    lens.position.x = T.MathUtils.lerp(-.91 + .54 * value, -.62, lock);
+    flare.rotation.y = time * 1.8 + effect * tau;
+    flare.scale.setScalar(1 + effect * 0.25);
   };
 }
 
@@ -1004,100 +1216,28 @@ function summit({ b, root }: Rig, island: Island): Motion {
   };
 }
 
-// Shared obsidian-chrome landing thresholds bolted seamlessly onto both connected decks.
-function landingThresholds(b: Batch, lit: Batch, L: number, H: number, accent: number, width = .56) {
-  b.box([0, .014, -.01], [width, .026, .15], slate, 0, 'metal');
-  b.box([0, .028, -.01], [width - .06, .009, .11], glint, 0, 'metal');
-  lit.box([0, .034, .032], [width - .12, .008, .020], accent);
-  b.box([0, H + .014, L + .01], [width, .026, .15], slate, 0, 'metal');
-  b.box([0, H + .028, L + .01], [width - .06, .009, .11], glint, 0, 'metal');
-  lit.box([0, H + .034, L - .032], [width - .12, .008, .020], accent);
+type LinkMotion = (progress: number, active: boolean, time: number, dimmed?: boolean) => void;
+
+function clamp01(x: number): number {
+  return x < 0 ? 0 : x > 1 ? 1 : x;
 }
 
-// Sleek chrome & gold stanchion handrails flanking an inclined bridge or staircase.
-function sideRailings(b: Batch, L: number, H: number, halfW: number, postH = .30, posts = 4) {
-  for (const sx of [-1, 1]) {
-    const x = sx * halfW;
-    b.rod([x, postH, 0], [x, H + postH, L], .019, glint, .019, 8);
-    b.rod([x, postH * .52, 0], [x, H + postH * .52, L], .010, gold, .010, 6);
-    for (let i = 0; i <= posts; i++) {
-      const k = i / posts;
-      const y = k * H, z = k * L;
-      const isEnd = i === 0 || i === posts;
-      b.rod([x, y, z], [x, y + postH + (isEnd ? .028 : 0), z], isEnd ? .024 : .015, isEnd ? slate : gold, undefined, 8);
-      if (isEnd) b.ball([x, y + postH + .046, z], .034, glint);
-    }
-  }
+function smooth01(x: number): number {
+  const c = clamp01(x);
+  return c * c * (3 - 2 * c);
 }
 
-// Translucent frosted-glass or prismatic stepped treads with glowing LED side stringers.
-function steppedRun(
-  b: Batch,
-  glass: Batch,
-  lit: Batch,
-  L: number,
-  H: number,
-  opts: {
-    steps?: number;
-    width?: number;
-    treadColour: number | number[];
-    riserColour: number;
-    nosingColour?: number;
-    glowColour?: number;
-    stringerColour?: number;
-  },
-) {
-  const steps = opts.steps ?? 7;
-  const width = opts.width ?? .48;
-  const hw = width / 2 + .03;
-  const treadDepth = (L / steps) * 1.18;
-  const stepRise = H / steps;
-  const pitch = Math.atan2(H, L);
-  const slopeLen = Math.hypot(L, H);
-  const incline = xTurn(-pitch);
-
-  for (const sx of [-1, 1]) {
-    b.boxQ([sx * hw, H * .5 - .045, L * .5], [.042, .11, slopeLen + .08], opts.stringerColour ?? slate, incline, 'metal');
-    if (opts.glowColour !== undefined) {
-      lit.boxQ([sx * (hw + .022), H * .5 - .045, L * .5], [.012, .020, slopeLen], opts.glowColour, incline);
-    }
-  }
-
-  for (let i = 0; i < steps; i++) {
-    const k = (i + .5) / steps;
-    const y = (i + 1) * stepRise;
-    const z = k * L;
-    const colour = Array.isArray(opts.treadColour) ? opts.treadColour[i % opts.treadColour.length] : opts.treadColour;
-    b.box([0, y - stepRise * .42, z], [width - .02, stepRise * .76, treadDepth * .74], opts.riserColour, 0, 'satin');
-    b.box([0, y - .018, z], [width, .030, treadDepth], colour, 0, 'satin');
-    glass.box([0, y + .004, z], [width + .012, .026, treadDepth + .01], colour);
-    lit.box([0, y + .014, z - treadDepth * .45], [width - .04, .010, .018], opts.nosingColour ?? aqua);
-  }
-}
-
-type LinkMotion = (progress: number, active: boolean, time: number) => void;
-
-// Builds a themed, inventive physical 3D link between `fromTier` and `fromTier + 1`,
-// or returns `null` when the transition uses an open-space projectile mechanic.
+// Builds a bespoke, apparatus-authentic 3D link between `fromTier` and `fromTier + 1`
+// (zero generic ladders, staircases, or solid ramps), or returns `null` for open-space launches.
 export function createCourseLink(island: Island, fromTier: number, materials?: MaterialSet): T.Group | null {
   if (!isPhysicalLink(island, fromTier)) return null;
   const kind = linkKind(island, fromTier);
-  const { start, end } = linkEndpoints(fromTier);
-  const dx = end.x - start.x, H = end.y - start.y, dz = end.z - start.z;
-  const L = Math.hypot(dx, dz);
-  const pitch = Math.atan2(H, L);
-  const slopeLen = Math.hypot(L, H);
-  const incline = xTurn(-pitch);
-  // Viewer-facing flank in local bridge space (+Z = start->end)
-  const frontSide = -1;
-  const hw = .27;
+  const anchors = linkAnchors(island, fromTier);
+  const conduit = isApparatusConduit(kind);
 
   const group = new T.Group();
   group.name = `course-link-${island}-${fromTier}-${fromTier + 1}-${kind}`;
-  group.position.copy(start);
-  group.rotation.y = Math.atan2(dx, dz);
-  group.userData = { island, fromTier, toTier: fromTier + 1, kind };
-
+  group.position.copy(anchors.start);
   const b = new Batch();
   const lit = new Batch(true);
   const glass = new Batch(true);
@@ -1106,336 +1246,622 @@ export function createCourseLink(island: Island, fromTier: number, materials?: M
   activeMaterials = mats;
   let animateLink: LinkMotion | undefined;
 
+  const rel = (pt: T.Vector3): P => [
+    pt.x - anchors.start.x,
+    pt.y - anchors.start.y,
+    pt.z - anchors.start.z,
+  ];
+  const scratch = new T.Vector3();
+
   try {
-    if (kind === 'bungee_cable') {
-      // Physics 2->3: Sweeping laser-tensioned chrome pylon bungee suspension cableway with spaced floating hover-pods
+    if (conduit) {
+      // World-aligned apparatus-to-apparatus conduits (Optics light beams, Chemistry glassware tubes, Biology DNA helix)
+      const endP = rel(anchors.end);
+
+      if (kind === 'light_reflection') {
+        // Optics 0 -> 1: Direct mirror-reflected golden light beam straight into L1 glass prism.
+        // Outer translucent guide sheath stays softly visible while aiming; bright core beam + pulse engage when aligned/active.
+        glass.rod([0, 0, 0], endP, .064, 0xfff3a0, .078, 12);
+        const dir = v(endP).normalize();
+        const beamQ = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, 1), dir);
+        const coreBeam = part(group, [0, 0, 0], s => {
+          s.rod([0, 0, 0], endP, .025, 0xffef78, .028, 10);
+          s.ball([0, 0, 0], .048, 0xfffbc2);
+          s.ball(endP, .054, 0xfffbc2);
+        }, 'lit');
+        const pulse = part(group, [0, 0, 0], s => {
+          s.ball([0, 0, 0], .054, 0xfffbeb);
+          s.hoop([0, 0, 0], .088, .013, 0x38bdf8, false);
+        }, 'lit');
+        pulse.quaternion.copy(beamQ);
+        const beamSurge = part(group, [0, 0, 0], s => {
+          s.rod([0, 0, 0], endP, .042, 0xfff3a0, .048, 10);
+        }, 'lit');
+        animateLink = (progress, active, time, dimmed = false) => {
+          const showCore = active || !dimmed;
+          coreBeam.visible = showCore;
+          pulse.visible = showCore;
+          const u = active ? progress : (time * 0.55) % 1;
+          pulse.position.set(endP[0] * u, endP[1] * u, endP[2] * u);
+          pulse.scale.setScalar(active ? 1.35 : 0.72);
+          beamSurge.visible = active;
+          beamSurge.scale.setScalar(active ? 1 : 0.001);
+        };
+      } else if (kind === 'rainbow_beam') {
+        // Optics 1 -> 2: 7-colour prismatic refraction fan landing squarely across L2's lens aperture
+        const spectrum = [0xff3355, 0xff9b32, 0xffe974, 0x34d399, 0x4deeea, 0x64aaff, 0xc084fc];
+        spectrum.forEach((col, i) => {
+          const spread = (i - 3) / 3;
+          const targetEnd: P = [
+            endP[0] + spread * 0.24,
+            endP[1] - spread * 0.10,
+            endP[2] + spread * 0.05,
+          ];
+          lit.rod([0, 0, 0], targetEnd, .014, col, .022, 6);
+          glass.rod([0, 0, 0], targetEnd, .030, col, .044, 6);
+        });
+        lit.ball([0, 0, 0], .052, ivory);
+        const prismPulse = part(group, [0, 0, 0], s => {
+          s.ball([0, 0, 0], .054, 0xffffff);
+          s.hoop([0, 0, 0], .092, .013, 0x4deeea, false);
+        }, 'lit');
+        animateLink = (progress, active, time) => {
+          const u = active ? progress : (time * 0.48 + 0.2) % 1;
+          prismPulse.position.set(endP[0] * u, endP[1] * u, endP[2] * u);
+          prismPulse.scale.setScalar(active ? 1.45 : 0.74);
+        };
+      } else if (kind === 'focused_beam') {
+        // Optics 2 -> 3: Converging convex-lens rays pinching through a mid-air real focus into L3 beacon lens
+        const focusP: P = [endP[0] * 0.5, endP[1] * 0.5, endP[2] * 0.5];
+        const beaconP = rel(apparatusPoint(3, 0.29, 1.211, 0));
+        for (const dy of [-0.14, 0, 0.14]) {
+          const r = dy === 0 ? .018 : .013;
+          const col = dy === 0 ? 0xfef08a : 0x4deeea;
+          lit.rod([0, dy, 0], focusP, r, col, .012, 6);
+          lit.rod(focusP, [endP[0], endP[1] - dy * 0.78, endP[2]], .012, col, r, 6);
+          lit.rod([endP[0], endP[1] - dy * 0.78, endP[2]], [beaconP[0], beaconP[1] - dy * 0.42, beaconP[2]], .012, 0xffe974, .012, 6);
+        }
+        glass.rod([0, 0, 0], focusP, .105, 0x7ef2ff, .022, 10);
+        glass.rod(focusP, endP, .022, 0x7ef2ff, .095, 10);
+        // Real focal point diamond marker mid-air
+        lit.rock(focusP, [.055, .055, .055], 0xfff3a0);
+        lit.hoop(focusP, .085, .011, 0x4deeea, false);
+        const focusPulse = part(group, [0, 0, 0], s => {
+          s.ball([0, 0, 0], .055, 0xfffbeb);
+        }, 'lit');
+        animateLink = (progress, active, time) => {
+          const u = active ? progress : (time * 0.52 + 0.4) % 1;
+          focusPulse.position.set(endP[0] * u, endP[1] * u, endP[2] * u);
+          const pinch = 1 - 0.48 * Math.exp(-Math.pow((u - 0.5) / 0.16, 2));
+          focusPulse.scale.setScalar((active ? 1.35 : 0.78) * pinch);
+        };
+      } else if (kind === 'beacon_beam') {
+        // Optics 3 -> 4: Grand volumetric golden-cyan lighthouse searchlight beam straight up to L4 Summit
+        glass.rod([0, 0, 0], endP, .095, 0xfff3a0, .29, 16);
+        lit.rod([0, 0, 0], endP, .030, 0xfef08a, .048, 10);
+        lit.ball([0, 0, 0], .075, 0xfffbeb);
+        const dir = v(endP).normalize();
+        const beamQ = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, 1), dir);
+        const rings = [0, 0.5].map(() => {
+          const ring = part(group, [0, 0, 0], s => {
+            s.hoop([0, 0, 0], .14, .014, 0xfde047, false);
+          }, 'lit');
+          ring.quaternion.copy(beamQ);
+          return ring;
+        });
+        animateLink = (progress, active, time) => {
+          rings.forEach((ring, idx) => {
+            const u = active ? clamp01((progress + idx * 0.22) % 1) : (time * 0.42 + idx * 0.5) % 1;
+            ring.position.set(endP[0] * u, endP[1] * u, endP[2] * u);
+            ring.scale.setScalar((0.68 + u * 1.15) * (active ? 1.25 : 0.85));
+          });
+        };
+      } else if (kind === 'gas_tube' || kind === 'siphon_tube' || kind === 'fizz_manifold') {
+        // Chemistry 0->1, 1->2, 2->3: Curved transparent borosilicate glass CO2 delivery & fizz tubes
+        const ctrl = anchors.control!;
+        const samples = 20;
+        const pts: P[] = [];
+        for (let i = 0; i <= samples; i++) {
+          evalQuadBezier(anchors.start, ctrl, anchors.end, i / samples, scratch);
+          pts.push(rel(scratch));
+        }
+        const gasCol = kind === 'gas_tube' ? 0xf472b6 : kind === 'siphon_tube' ? aqua : violet;
+        const bubbleCol = kind === 'gas_tube' ? 0xffdae8 : kind === 'siphon_tube' ? 0xc4faf8 : 0xf0abfc;
+        glass.curve(pts, .072, 0xc9f6ff, 26);
+        lit.curve(pts, .014, gasCol, 24);
+        // Machined brass/gold lab glass pipe collars at start, midpoint, and destination
+        for (const u of [0.02, 0.5, 0.98]) {
+          evalQuadBezier(anchors.start, ctrl, anchors.end, u, scratch);
+          const pHere = rel(scratch);
+          evalQuadBezier(anchors.start, ctrl, anchors.end, Math.min(1, u + 0.02), scratch);
+          const pNext = rel(scratch);
+          const tangent = v(pNext).sub(v(pHere));
+          if (tangent.lengthSq() > 1e-6) {
+            const q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, 1), tangent.normalize());
+            b.shape(new T.TorusGeometry(.082, .016, 8, 18), pHere, [1, 1, 1], u === 0.5 ? glint : gold, q, 'metal');
+          }
+        }
+        const bubbles = [0, 0.33, 0.66].map(() =>
+          part(group, [0, 0, 0], s => {
+            s.ball([0, 0, 0], .046, bubbleCol);
+            s.ball([.03, .02, .02], .022, ivory);
+          }, 'lit'),
+        );
+        animateLink = (progress, active, time) => {
+          bubbles.forEach((orbP, idx) => {
+            const u = active
+              ? clamp01(progress - idx * 0.09)
+              : (time * 0.34 + idx * 0.33 + fromTier * 0.17) % 1;
+            evalQuadBezier(anchors.start, ctrl, anchors.end, u, scratch);
+            orbP.position.set(scratch.x - anchors.start.x, scratch.y - anchors.start.y, scratch.z - anchors.start.z);
+            orbP.scale.setScalar(active ? (idx === 0 ? 1.45 : 0.95) : 0.76);
+          });
+        };
+      } else if (kind === 'helix_conduit') {
+        // Biology 3 -> 4: Floating bioluminescent DNA double-helix conduit from microscope to Summit
+        const ctrl = anchors.control!;
+        const samples = 28;
+        const strandA = 0xfbbf24;
+        const strandB = 0x34d399;
+        const ptsA: P[] = [];
+        const ptsB: P[] = [];
+        const axis = v(endP).normalize();
+        const side1 = new T.Vector3().crossVectors(axis, up).normalize();
+        const side2 = new T.Vector3().crossVectors(side1, axis).normalize();
+        const helixR = 0.155;
+        for (let i = 0; i <= samples; i++) {
+          const k = i / samples;
+          evalQuadBezier(anchors.start, ctrl, anchors.end, k, scratch);
+          const cx = scratch.x - anchors.start.x;
+          const cy = scratch.y - anchors.start.y;
+          const cz = scratch.z - anchors.start.z;
+          const env = Math.sin(k * pi) * 0.85 + 0.15;
+          const twist = k * tau * 2.25;
+          const c = Math.cos(twist) * helixR * env;
+          const sn = Math.sin(twist) * helixR * env;
+          ptsA.push([
+            cx + side1.x * c + side2.x * sn,
+            cy + side1.y * c + side2.y * sn,
+            cz + side1.z * c + side2.z * sn,
+          ]);
+          ptsB.push([
+            cx - side1.x * c - side2.x * sn,
+            cy - side1.y * c - side2.y * sn,
+            cz - side1.z * c - side2.z * sn,
+          ]);
+        }
+        lit.curve(ptsA, .016, strandA, 32);
+        lit.curve(ptsB, .016, strandB, 32);
+        for (let i = 2; i <= samples - 2; i += 2) {
+          lit.rod(ptsA[i], ptsB[i], .009, i % 4 === 0 ? 0xfef08a : 0x6ee7b7, .009, 6);
+          lit.ball(ptsA[i], .022, strandA);
+          lit.ball(ptsB[i], .022, strandB);
+        }
+        const sporeA = part(group, [0, 0, 0], s => s.ball([0, 0, 0], .048, 0xfef08a), 'lit');
+        const sporeB = part(group, [0, 0, 0], s => s.ball([0, 0, 0], .048, 0x4deeea), 'lit');
+        animateLink = (progress, active, time) => {
+          const u = active ? progress : (time * 0.34) % 1;
+          evalQuadBezier(anchors.start, ctrl, anchors.end, u, scratch);
+          const cx = scratch.x - anchors.start.x;
+          const cy = scratch.y - anchors.start.y;
+          const cz = scratch.z - anchors.start.z;
+          const env = Math.sin(u * pi) * 0.85 + 0.15;
+          const twist = u * tau * 2.25;
+          const c = Math.cos(twist) * helixR * env;
+          const sn = Math.sin(twist) * helixR * env;
+          sporeA.position.set(cx + side1.x * c + side2.x * sn, cy + side1.y * c + side2.y * sn, cz + side1.z * c + side2.z * sn);
+          sporeB.position.set(cx - side1.x * c - side2.x * sn, cy - side1.y * c - side2.y * sn, cz - side1.z * c - side2.z * sn);
+          const sc = active ? 1.4 : 0.82;
+          sporeA.scale.setScalar(sc);
+          sporeB.scale.setScalar(sc);
+        };
+      }
+    } else if (kind === 'bungee_cable') {
+      // Physics 2 -> 3: Clean open-air elastic bungee catch-arch & soaring elastic guide cord (zero stray trolley bars!)
+      const { end } = linkEndpoints(fromTier);
+      const endP = rel(end);
       const pylonH = 1.08;
-      landingThresholds(b, lit, L, H, aqua, .56);
-      for (const sx of [-1, 1]) {
-        const x = sx * hw;
-        b.rod([x, -.14, -.02], [x, pylonH, -.02], .034, slate, .026, 10, 'metal');
-        b.ball([x, pylonH + .032, -.02], .048, glint, 'metal');
-        b.rod([x, H - .14, L + .02], [x, H + pylonH, L + .02], .034, slate, .026, 10, 'metal');
-        b.ball([x, H + pylonH + .032, L + .02], .048, glint, 'metal');
-        const upperPts: P[] = [];
-        const lowerPts: P[] = [];
-        for (let i = 0; i <= 12; i++) {
-          const k = i / 12;
-          const sag = Math.sin(k * pi);
-          upperPts.push([x, k * H + pylonH - .02 - sag * .22, k * L]);
-          lowerPts.push([x, k * H - sag * .14, k * L]);
-        }
-        b.curve(upperPts, .020, glint, 22, 'metal');
-        lit.curve(lowerPts, .016, 0xfbbf24, 22);
-        for (let i = 1; i < 6; i++) {
-          const k = i / 6;
-          const sag = Math.sin(k * pi);
-          b.rod([x, k * H - sag * .14, k * L], [x, k * H + pylonH - .02 - sag * .22, k * L], .010, copper, .010, 6);
-        }
-      }
-      // 5 spaced glowing hover-slat stepping pods (clear gaps show space underneath, unmistakably a cableway!)
-      for (let i = 0; i < 5; i++) {
-        const k = (i + .5) / 5;
-        const sag = Math.sin(k * pi);
-        const y = k * H - sag * .14;
-        const z = k * L;
-        b.box([0, y, z], [.46, .026, .11], teal, 0, 'satin');
-        glass.box([0, y + .018, z], [.48, .018, .115], aqua);
-        lit.box([0, y + .022, z], [.38, .009, .022], aqua);
-      }
-      b.rod([-hw, pylonH, -.02], [hw, pylonH, -.02], .022, gold, .022, 8);
-      b.rod([-hw, H + pylonH, L + .02], [hw, H + pylonH, L + .02], .024, gold, .024, 8);
-      b.hoop([0, H + pylonH - .02, L + .02], .052, .015, glint, false);
-      lit.ball([0, H + pylonH, L + .02], .038, aqua);
+      const hw = 0.24;
+      // Compact lower anchor plate on L2
+      b.box([0, .014, 0], [.44, .026, .20], slate, 0, 'metal');
+      b.box([0, .028, 0], [.38, .009, .14], glint, 0, 'metal');
+      lit.box([0, .034, 0], [.30, .008, .022], aqua);
+      b.rod([0, 0, 0], [0, .44, 0], .028, slate, .022, 10, 'metal');
+      b.ball([0, .45, 0], .042, glint, 'metal');
 
-      // Animated overhead cableway trolley gliding along the top catenary
-      const trolley = part(group, [0, pylonH, 0], s => {
-        s.box([0, 0, 0], [hw * 1.9, .036, .07], 0xfde047);
-        s.ball([0, -.045, 0], .042, aqua);
+      // Tall sleek bungee catch-arch on L3 (anchors bungeeAnchorPoint(2) at end + [0, 1.08, 0])
+      b.box([endP[0], endP[1] + .014, endP[2]], [.22, .026, .52], slate, 0, 'metal');
+      b.box([endP[0], endP[1] + .028, endP[2]], [.16, .009, .44], glint, 0, 'metal');
+      lit.box([endP[0], endP[1] + .034, endP[2]], [.024, .008, .36], aqua);
+      for (const sz of [-1, 1]) {
+        const pz = endP[2] + sz * hw;
+        b.rod([endP[0], endP[1], pz], [endP[0], endP[1] + pylonH, pz], .030, slate, .024, 10, 'metal');
+        b.ball([endP[0], endP[1] + pylonH + .03, pz], .044, glint, 'metal');
+      }
+      b.rod([endP[0], endP[1] + pylonH, endP[2] - hw], [endP[0], endP[1] + pylonH, endP[2] + hw], .024, gold, .024, 8, 'metal');
+      b.hoop([endP[0], endP[1] + pylonH - .03, endP[2]], .058, .016, glint, false, 'metal');
+      lit.ball([endP[0], endP[1] + pylonH, endP[2]], .040, aqua);
+
+      // Single sweeping elastic bungee guide arc well above L3's obsidian slab
+      const cordPts: P[] = [];
+      for (let i = 0; i <= 18; i++) {
+        const u = i / 18;
+        cordPts.push([
+          endP[0] * u,
+          endP[1] * u + 0.44 + 0.56 * Math.sin(u * pi),
+          endP[2] * u,
+        ]);
+      }
+      lit.curve(cordPts, .015, 0xfbbf24, 24);
+      glass.curve(cordPts, .036, 0x5eead4, 20);
+
+      const pulseBead = part(group, [0, 0, 0], s => {
+        s.ball([0, 0, 0], .042, 0x4deeea);
       }, 'lit');
       animateLink = (progress, active, time) => {
-        const u = active ? progress : (time * 0.24) % 1;
-        const sag = Math.sin(u * pi);
-        trolley.position.set(0, u * H + pylonH - .02 - sag * .22, u * L);
-        trolley.scale.setScalar(active ? 1.25 : 0.78);
-      };
-    } else if (kind === 'winch_ramp') {
-      // Physics 3->4: Inclined frosted-glass summit winch ramp + twin hoist cables & gold sheaves
-      const pulleySpin = rotation([0, 1, 0], pi / 2);
-      landingThresholds(b, lit, L, H, 0xfbbf24, .56);
-      b.boxQ([0, H * .5 - .04, L * .5], [.48, .068, slopeLen + .08], ink, incline, 'satin');
-      glass.boxQ([0, H * .5 + .008, L * .5], [.46, .032, slopeLen + .04], 0x7aeae8, incline);
-      for (const sx of [-1, 1]) {
-        b.boxQ([sx * hw, H * .5 - .02, L * .5], [.046, .12, slopeLen + .08], slate, incline, 'metal');
-        lit.boxQ([sx * (hw + .024), H * .5 - .02, L * .5], [.012, .022, slopeLen], 0xfbbf24, incline);
-        b.rod([sx * hw, H, L + .02], [sx * hw, H + .54, L + .02], .032, slate, .026, 10, 'metal');
-        b.shape(new T.TorusGeometry(.070, .020, 8, 20), [sx * hw, H + .46, L + .02], [1, 1, 1], glint, pulleySpin, 'metal');
-        b.ball([sx * hw, H + .58, L + .02], .036, glint);
-        b.rod([sx * hw, .34, 0], [sx * hw, H + .46, L + .02], .015, ivory, .015, 8, 'satin');
-        b.rod([sx * hw, .18, 0], [sx * hw, H + .20, L], .013, gold, .013, 8);
-        b.rod([sx * hw, 0, 0], [sx * hw, .36, 0], .024, slate, .020, 8, 'metal');
-        b.ball([sx * hw, .38, 0], .034, glint);
-      }
-      for (let i = 0; i < 8; i++) {
-        const k = (i + .5) / 8;
-        b.boxQ([0, k * H + .026, k * L], [.42, .020, .048], i % 2 ? glint : slate, incline, 'metal');
-        if (i % 2 === 0) lit.boxQ([0, k * H + .038, k * L], [.36, .008, .016], aqua, incline);
-      }
-      // Animated glowing motorized hoist bar pulling up the winch ramp
-      const shuttle = part(group, [0, .04, 0], s => {
-        s.box([0, 0, 0], [.52, .028, .065], 0xfde047);
-      }, 'lit');
-      shuttle.quaternion.copy(incline);
-      animateLink = (progress, active, time) => {
-        const u = active ? progress : (time * 0.28) % 1;
-        shuttle.position.set(0, u * H + .055, u * L);
-        shuttle.scale.setScalar(active ? 1.15 : 0.72);
-      };
-    } else if (kind === 'crystal_stairs' || kind === 'pipe_stairs' || kind === 'lift_gantry') {
-      // Chemistry 0->4: Frosted crystalline stairways, glowing borosilicate CO2 pipe, pneumatic elevator gantry
-      const isGrand = fromTier === SUMMIT - 1;
-      landingThresholds(b, lit, L, H, isGrand ? 0xfbbf24 : 0xd8b4fe, .56);
-      steppedRun(b, glass, lit, L, H, {
-        width: .48,
-        treadColour: isGrand ? 0x67e8f9 : 0x5c86d6,
-        riserColour: 0x16243d,
-        nosingColour: isGrand ? 0xfbbf24 : 0xd8b4fe,
-        glowColour: isGrand ? 0xfbbf24 : 0xc084fc,
-      });
-      sideRailings(b, L, H, hw, isGrand ? .38 : .30, 4);
-      for (const [y0, z0] of [[-.14, .10], [H - .14, L - .10]] as [number, number][]) {
-        for (const sx of [-1, 1]) {
-          b.rock([sx * .23, y0, z0], [.09, .08, .09], slate, sx * .4, 'metal');
-          b.rod([sx * .24, y0, z0], [sx * .28, y0 + .18, z0], .038, violet, .008, 5, 'satin');
-          lit.rod([sx * .26, y0 + .02, z0 + .03], [sx * .27, y0 + .13, z0 + .04], .018, 0xf0abfc, .005, 5);
-        }
-      }
-      const px = frontSide * (hw + .075);
-      if (kind === 'pipe_stairs' || kind === 'lift_gantry') {
-        const pipePts: P[] = [
-          [px, .20, .02],
-          [px + frontSide * .04, H * .28 + .25, L * .25],
-          [px + frontSide * .05, H * .68 + .27, L * .72],
-          [px, H + .20, L - .02],
-        ];
-        glass.curve(pipePts, .052, 0xc9f6ff, 22);
-        lit.curve(pipePts, .018, fromTier % 2 ? 0xf472b6 : aqua, 20);
-        for (let i = 0; i <= 3; i++) {
-          const k = i / 3;
-          const py = k * H + .21 + (i === 1 || i === 2 ? .04 : 0);
-          const pz = k * L;
-          const collarX = px + (i === 1 || i === 2 ? frontSide * .045 : 0);
-          b.rod([frontSide * hw, k * H + .06, pz], [collarX, py, pz], .014, slate, .014, 8, 'metal');
-          b.shape(new T.TorusGeometry(.058, .012, 6, 18), [collarX, py, pz], [1, 1, 1], glint, incline, 'metal');
-        }
-      }
-      if (kind === 'lift_gantry') {
-        const gantryH = 1.44;
-        for (const sx of [-1, 1]) {
-          const x = sx * (hw + .03);
-          b.rod([x, H * .5 - .16, L * .5], [x, H * .5 + gantryH, L * .5], .028, gold, .028, 10);
-          glass.rod([x, H * .5 - .05, L * .5], [x, H * .5 + gantryH - .06, L * .5], .048, aqua, .048, 10);
-          b.ball([x, H * .5 + gantryH + .032, L * .5], .042, glint);
-        }
-        b.rod([-hw - .03, H * .5 + gantryH, L * .5], [hw + .03, H * .5 + gantryH, L * .5], .022, slate, .022, 8, 'metal');
-        lit.box([0, H * .5 + gantryH, L * .5], [hw * 1.8, .018, .018], aqua);
-
-        // Inventive animated frosted-glass pneumatic hover-elevator carriage riding inside the gantry!
-        const carriage = part(group, [0, .10, 0], s => {
-          s.box([0, 0, 0], [.52, .036, .34], 0x4deeea);
-          s.hoop([0, -.02, 0], .22, .014, 0xfbbf24, true);
-        }, 'lit');
-        animateLink = (progress, active, time) => {
-          const u = active ? progress : 0.5 + 0.35 * Math.sin(time * 0.9);
-          const lift = active ? Math.sin(u * pi) * 0.20 : 0.04;
-          carriage.position.set(0, u * H + 0.06 + lift, u * L);
-          carriage.scale.setScalar(active ? 1.05 : 0.72);
-        };
-      } else {
-        // Pressurized luminous CO2 / crystal surge orb racing up the pipe or crystal rail
-        const pulse = part(group, [px, .22, 0], s => {
-          s.ball([0, 0, 0], .046, isGrand ? 0xfde047 : 0xf0abfc);
-        }, 'lit');
-        animateLink = (progress, active, time) => {
-          const u = active ? progress : (time * 0.38 + fromTier * 0.25) % 1;
-          const xPos = kind === 'pipe_stairs' ? px + frontSide * Math.sin(u * pi) * .045 : frontSide * (hw + .02);
-          pulse.position.set(xPos, u * H + .22 + Math.sin(u * pi) * .04, u * L);
-          pulse.scale.setScalar(active ? 1.45 : 0.85);
-        };
-      }
-      if (isGrand) {
-        for (const sx of [-1, 1]) {
-          b.rod([sx * hw, H, L + .02], [sx * hw, H + .58, L + .02], .032, gold, .026, 10);
-          lit.rock([sx * hw, H + .66, L + .02], [.056, .10, .056], 0xfbbf24);
-        }
-      }
-    } else if (kind === 'garden_stairs') {
-      // Biology 0->1 & 2->3: Bioluminescent frosted emerald-glass conservatory steps + glowing vine rail
-      landingThresholds(b, lit, L, H, 0x34d399, .56);
-      steppedRun(b, glass, lit, L, H, {
-        width: .48,
-        treadColour: 0x2dd4bf,
-        riserColour: 0x13332e,
-        nosingColour: 0x6ee7b7,
-        glowColour: 0x34d399,
-        stringerColour: slate,
-      });
-      sideRailings(b, L, H, hw, .30, 4);
-      const archPts: P[] = [];
-      for (let i = 0; i <= 8; i++) {
-        const k = i / 8;
-        archPts.push([0, k * H - .20 + Math.sin(k * pi) * .12, k * L]);
-      }
-      b.curve(archPts, .085, slate, 16, 'metal');
-      const vx = frontSide * (hw + .025);
-      const vinePts: P[] = [];
-      for (let i = 0; i <= 12; i++) {
-        const k = i / 12;
-        vinePts.push([vx + Math.sin(k * tau * 2) * .028, k * H + .20 + Math.cos(k * tau * 2) * .036, k * L]);
-      }
-      lit.curve(vinePts, .016, 0x34d399, 24);
-      for (let i = 1; i <= 5; i++) {
-        const k = i / 6;
-        lit.ball([vx + frontSide * .040, k * H + .24, k * L], .026, i % 2 ? 0x6ee7b7 : 0xfef08a);
-      }
-      const spore = part(group, [vx, .22, 0], s => s.ball([0, 0, 0], .048, 0xfef08a), 'lit');
-      animateLink = (progress, active, time) => {
-        const u = active ? progress : (time * 0.34 + fromTier * 0.3) % 1;
-        spore.position.set(vx + Math.sin(u * tau * 2) * .032, u * H + .22 + Math.cos(u * tau * 2) * .036, u * L);
-        spore.scale.setScalar(active ? 1.45 : 0.82);
-      };
-    } else if (kind === 'helix_bridge') {
-      // Biology 1->2 & 3->4: Inventive glowing Double-Helix Bio-Arch Bridge over frosted cyan-emerald glass!
-      const isGrand = fromTier === SUMMIT - 1;
-      const strandA = isGrand ? 0xfbbf24 : 0x34d399;
-      const strandB = 0x4deeea;
-      landingThresholds(b, lit, L, H, strandA, .56);
-
-      b.boxQ([0, H * .5 - .04, L * .5], [.48, .054, slopeLen + .08], teal, incline, 'satin');
-      glass.boxQ([0, H * .5 + .008, L * .5], [.48, .032, slopeLen + .04], 0x5eead4, incline);
-      for (let i = 0; i < 7; i++) {
-        const k = (i + .5) / 7;
-        lit.boxQ([0, k * H + .024, k * L], [.38, .009, .018], strandB, incline);
-      }
-      for (const sx of [-1, 1]) {
-        b.boxQ([sx * hw, H * .5 - .015, L * .5], [.044, .10, slopeLen + .08], slate, incline, 'metal');
-        lit.boxQ([sx * (hw + .024), H * .5 - .015, L * .5], [.010, .018, slopeLen], strandA, incline);
-      }
-
-      // Twin intertwined overhead DNA-inspired glowing helical strands arching safely above counter headroom
-      const ptsA: P[] = [];
-      const ptsB: P[] = [];
-      const samples = 20;
-      const helixArchY = 0.96;
-      const rX = hw + 0.03;
-      for (let i = 0; i <= samples; i++) {
-        const k = i / samples;
-        const arch = Math.sin(k * pi);
-        const twist = k * tau * 1.5;
-        const baseY = k * H + 0.22 + arch * helixArchY;
-        const z = k * L;
-        ptsA.push([Math.cos(twist) * rX, baseY + Math.sin(twist) * 0.14 * arch, z]);
-        ptsB.push([Math.cos(twist + pi) * rX, baseY + Math.sin(twist + pi) * 0.14 * arch, z]);
-      }
-      lit.curve(ptsA, .018, strandA, 28);
-      lit.curve(ptsB, .018, strandB, 28);
-      for (let i = 4; i <= samples - 4; i += 2) {
-        lit.rod(ptsA[i], ptsB[i], .010, i % 4 === 0 ? 0xfef08a : 0xa5f3fc, .010, 6);
-        lit.ball(ptsA[i], .024, strandA);
-        lit.ball(ptsB[i], .024, strandB);
-      }
-      for (const sx of [-1, 1]) {
-        b.rod([sx * rX, 0, 0], [sx * rX, .24, 0], .020, slate, .018, 8, 'metal');
-        b.rod([sx * rX, H, L], [sx * rX, H + .24, L], .020, slate, .018, 8, 'metal');
-      }
-
-      // Animated twin bioluminescent DNA pulse orbs spiraling along the double helix!
-      const orbA = part(group, [rX, .24, 0], s => s.ball([0, 0, 0], .052, 0xfef08a), 'lit');
-      const orbB = part(group, [-rX, .24, 0], s => s.ball([0, 0, 0], .052, strandB), 'lit');
-      animateLink = (progress, active, time) => {
-        const u = active ? progress : (time * 0.30 + fromTier * 0.2) % 1;
-        const arch = Math.sin(u * pi);
-        const twist = u * tau * 1.5;
-        const baseY = u * H + 0.22 + arch * helixArchY;
-        const z = u * L;
-        orbA.position.set(Math.cos(twist) * rX, baseY + Math.sin(twist) * 0.14 * arch, z);
-        orbB.position.set(Math.cos(twist + pi) * rX, baseY + Math.sin(twist + pi) * 0.14 * arch, z);
-        const sc = active ? 1.45 : 0.80;
-        orbA.scale.setScalar(sc);
-        orbB.scale.setScalar(sc);
-      };
-    } else if (kind === 'hinged_bridge') {
-      // Optics 0->1 & 2->3: Riveted obsidian-gold hinged frosted-cyan-glass photonic drawbridge
-      landingThresholds(b, lit, L, H, 0x38bdf8, .56);
-      b.rod([-hw - .02, .04, .01], [hw + .02, .04, .01], .054, slate, .054, 16, 'metal');
-      for (const sx of [-.22, -.075, .075, .22]) {
-        b.rod([sx - .032, .04, .01], [sx + .032, .04, .01], .068, glint, .068, 16, 'metal');
-      }
-      b.boxQ([0, H * .5 - .05, L * .5], [.48, .062, slopeLen + .06], slate, incline, 'metal');
-      b.boxQ([0, H * .5 - .004, L * .5], [.44, .028, slopeLen + .03], 0x166d8c, incline, 'satin');
-      glass.boxQ([0, H * .5 + .018, L * .5], [.46, .030, slopeLen + .04], 0x7ef2ff, incline);
-      for (const sx of [-1, 1]) {
-        b.boxQ([sx * hw, H * .5 - .01, L * .5], [.046, .11, slopeLen + .08], gold, incline, 'metal');
-        b.boxQ([sx * hw, H * .5 + .052, L * .5], [.028, .018, slopeLen + .04], glint, incline, 'metal');
-      }
-      for (let i = 0; i < 8; i++) {
-        const k = (i + .5) / 8;
-        b.boxQ([0, k * H + .024, k * L], [.48, .018, .026], i % 2 ? glint : slate, incline, 'metal');
-        for (const sx of [-1, 1]) b.ball([sx * hw, k * H + .044, k * L], .016, glint);
-      }
-      sideRailings(b, L, H, hw, .24, 3);
-      const rx = frontSide * (hw + .036);
-      lit.rod([rx, .14, 0], [rx, H + .14, L], .018, 0xfde047, .018, 8);
-      lit.ball([rx, .14, 0], .032, 0xfffbeb);
-      lit.ball([rx, H + .14, L], .032, 0xfffbeb);
-
-      // Animated photonic laser pulse racing smoothly along the optical relay rail!
-      const photon = part(group, [rx, .14, 0], s => {
-        s.ball([0, 0, 0], .055, 0xfffbeb);
-        s.hoop([0, 0, 0], .085, .012, 0x38bdf8, false);
-      }, 'lit');
-      animateLink = (progress, active, time) => {
-        const u = active ? progress : (time * 0.44 + fromTier * 0.35) % 1;
-        photon.position.set(rx, u * H + .14, u * L);
-        photon.scale.setScalar(active ? 1.45 : 0.78);
+        const u = active ? progress : (time * 0.30) % 1;
+        pulseBead.position.set(
+          endP[0] * u,
+          endP[1] * u + 0.44 + 0.56 * Math.sin(u * pi),
+          endP[2] * u,
+        );
+        pulseBead.scale.setScalar(active ? 1.4 : 0.72);
       };
     } else {
-      // Optics 1->2 & 3->4: 7-colour prismatic glass refraction stairs & grand summit optical ascent
-      const isGrand = fromTier === SUMMIT - 1;
-      landingThresholds(b, lit, L, H, isGrand ? 0xfbbf24 : 0x38bdf8, .56);
-      const rainbow = [0xff4b5c, 0xff9b32, 0xfde047, 0x34d399, 0x38bdf8, 0x6366f1, 0xc084fc];
-      const beaconGrad = [0x38bdf8, 0x4deeea, 0x7aeae8, 0xa5f3fc, 0xfef08a, 0xfde047, 0xfbbf24];
-      steppedRun(b, glass, lit, L, H, {
-        width: .48,
-        treadColour: isGrand ? beaconGrad : rainbow,
-        riserColour: 0x101d30,
-        nosingColour: isGrand ? 0xfbbf24 : 0xffffff,
-        glowColour: isGrand ? 0xfbbf24 : 0x38bdf8,
-      });
-      sideRailings(b, L, H, hw, isGrand ? .38 : .30, 4);
-      const rx = frontSide * (hw + .036);
-      lit.rod([rx, .16, 0], [rx, H + .16, L], .016, isGrand ? 0xfbbf24 : 0xfde047, .016, 8);
-      if (isGrand) {
+      // Clip-free two-stage exterior-climb (start -> knee) + horizontal crest delivery (knee -> end) systems!
+      // Knee sits strictly outside the upper platform's obsidian slab (x = b.x - 1.54 < b.x - 1.24),
+      // so conveyors, slide tracks, pneumatic lifts, and aerial winches NEVER clip the upper deck!
+      const { end } = linkEndpoints(fromTier);
+      const knee = exteriorKneePoint(fromTier);
+      const K = rel(knee);
+      const E = rel(end);
+      const L1 = Math.hypot(K[0], K[2]);
+      const H = K[1];
+      const pitch1 = Math.atan2(H, L1);
+      const yaw1 = Math.atan2(K[0], K[2]);
+      const slopeLen = Math.hypot(L1, H);
+      const L2 = E[0] - K[0]; // Horizontal +X transfer onto upper deck (> 0)
+      const qSeg1 = rotation([0, 1, 0], yaw1).multiply(xTurn(-pitch1));
+      const qSeg2 = rotation([0, 1, 0], pi / 2);
+      const side1 = new T.Vector3(Math.cos(yaw1), 0, -Math.sin(yaw1)); // Local +X of Segment 1
+      const seg1Pt = (s: number, lateral: number, yOff: number): P => [
+        K[0] * s + side1.x * lateral,
+        H * s + yOff,
+        K[2] * s + side1.z * lateral,
+      ];
+      const hw = 0.21;
+
+      if (kind === 'leaf_conveyor' || kind === 'sun_conveyor') {
+        // Biology 0->1 & 1->2: Unmistakable automated lab conveyor belt with solid slate rubber band,
+        // brass drive drums, exterior climb + horizontal crest delivery table, and animated chevron arrows!
+        const isSun = kind === 'sun_conveyor';
+        const ledCol = isSun ? 0xfbbf24 : 0x34d399;
+        const chevCol = isSun ? 0xfef08a : 0x6ee7b7;
+        const beltCol = isSun ? 0x3f4c5e : 0x354659;
+
+        // Anchored obsidian/gold intake threshold at S0 & exit threshold at E
+        b.box([0, .014, 0], [.48, .026, .18], slate, 0, 'metal');
+        b.box([0, .028, 0], [.42, .009, .13], glint, 0, 'metal');
+        lit.box([0, .034, 0], [.34, .008, .020], ledCol);
+        b.box([E[0], H + .014, E[2]], [.18, .026, .48], slate, 0, 'metal');
+        b.box([E[0], H + .028, E[2]], [.13, .009, .42], glint, 0, 'metal');
+        lit.box([E[0], H + .034, E[2]], [.020, .008, .34], ledCol);
+
+        // Segment 1 (S0 -> K): Solid continuous slate-rubber inclined belt (NOT hollow ladder gaps!)
+        b.boxQ([K[0] * .5, H * .5 + .018, K[2] * .5], [.38, .052, slopeLen + .04], beltCol, qSeg1, 'satin');
+        glass.boxQ([K[0] * .5, H * .5 + .048, K[2] * .5], [.34, .012, slopeLen], isSun ? 0xfef08a : 0x6ee7b7, qSeg1);
         for (const sx of [-1, 1]) {
-          b.rod([sx * hw, H, L + .02], [sx * hw, H + .54, L + .02], .028, gold, .024, 10);
-          lit.ball([sx * hw, H + .58, L + .02], .044, 0xfef08a);
+          b.boxQ(seg1Pt(0.5, sx * hw, .022), [.044, .082, slopeLen + .06], slate, qSeg1, 'metal');
+          b.boxQ(seg1Pt(0.5, sx * hw, .064), [.026, .016, slopeLen + .02], glint, qSeg1, 'metal');
+          lit.boxQ(seg1Pt(0.5, sx * (hw + .024), .022), [.012, .018, slopeLen], ledCol, qSeg1);
         }
+        // Prominent cylindrical brass drive drums at S0, mid-rollers, and crest drum at K
+        for (const s of [0.02, 0.34, 0.66, 0.98]) {
+          const isDrum = s === 0.02 || s === 0.98;
+          const r = isDrum ? .054 : .028;
+          b.rod(seg1Pt(s, -hw - .028, .016), seg1Pt(s, hw + .028, .016), r, isDrum ? gold : brass, r, 14, 'metal');
+          for (const sx of [-1, 1]) {
+            b.ball(seg1Pt(s, sx * (hw + .040), .016), isDrum ? .036 : .022, glint, 'metal');
+          }
+        }
+
+        // Crest corner roller transfer platform at K + Segment 2 horizontal delivery belt (K -> E) on top of upper deck!
+        b.box([K[0], H + .026, K[2]], [.46, .060, .46], slate, 0, 'metal');
+        b.box([K[0], H + .058, K[2]], [.38, .014, .38], beltCol, 0, 'satin');
+        b.box([K[0] + L2 * .5, H + .026, E[2]], [L2 + .04, .052, .38], beltCol, 0, 'satin');
+        glass.box([K[0] + L2 * .5, H + .056, E[2]], [L2, .012, .34], isSun ? 0xfef08a : 0x6ee7b7);
+        for (const sz of [-1, 1]) {
+          b.box([K[0] + L2 * .5, H + .028, E[2] + sz * hw], [L2 + .06, .078, .042], slate, 0, 'metal');
+          b.box([K[0] + L2 * .5, H + .068, E[2] + sz * hw], [L2 + .02, .016, .024], glint, 0, 'metal');
+          lit.box([K[0] + L2 * .5, H + .028, E[2] + sz * (hw + .022)], [L2, .016, .012], ledCol);
+        }
+        // Exit brass drive drum & optical specimen sensor posts at E
+        b.rod([E[0] - .02, H + .026, E[2] - hw - .026], [E[0] - .02, H + .026, E[2] + hw + .026], .050, gold, .050, 14, 'metal');
+        for (const sz of [-1, 1]) {
+          b.rod([E[0] - .02, H + .04, E[2] + sz * hw], [E[0] - .02, H + .16, E[2] + sz * hw], .014, slate, .012, 8, 'metal');
+          lit.ball([E[0] - .02, H + .172, E[2] + sz * hw], .018, ledCol);
+        }
+        if (isSun) {
+          // Delicate grow-light overhead canopy bars spanning the illuminated photosynthesis conveyor
+          for (const s of [0.28, 0.64]) {
+            const pL = seg1Pt(s, -hw, .04), pR = seg1Pt(s, hw, .04);
+            const pTopL = seg1Pt(s, -hw * .8, .36), pTopR = seg1Pt(s, hw * .8, .36);
+            b.rod(pL, pTopL, .014, gold, .012, 8, 'metal');
+            b.rod(pR, pTopR, .014, gold, .012, 8, 'metal');
+            b.rod(pTopL, pTopR, .016, gold, .016, 8, 'metal');
+            lit.rod(seg1Pt(s, -hw * .6, .34), seg1Pt(s, hw * .6, .34), .012, 0xfff3a0, .012, 6);
+          }
+        }
+
+        // 8 glowing directional conveyor chevrons (^) pointing strictly forward (+Z) with ZERO phase snap/teleport!
+        const chevCount = 8;
+        const chevrons = Array.from({ length: chevCount }, () =>
+          part(group, [0, 0, 0], s => {
+            s.rod([-.115, 0, -.042], [0, 0, .048], .012, chevCol, .012, 6);
+            s.rod([.115, 0, -.042], [0, 0, .048], .012, chevCol, .012, 6);
+            s.ball([0, 0, .048], .014, chevCol);
+          }, 'lit'),
+        );
+
+        let beltPhase = 0;
+        let lastTime = 0;
+        let lastProgress = 0;
+        let wasActive = false;
+        animateLink = (progress, active, time) => {
+          const dt = Math.max(0, Math.min(0.1, time - lastTime));
+          lastTime = time;
+          if (active) {
+            if (wasActive) {
+              const dp = progress - lastProgress;
+              if (dp > 0) beltPhase = (beltPhase + dp) % 1;
+            }
+            lastProgress = progress;
+          } else {
+            beltPhase = (beltPhase + dt * 0.22) % 1;
+          }
+          wasActive = active;
+
+          for (let i = 0; i < chevCount; i++) {
+            const u = ((i / chevCount) + beltPhase) % 1;
+            const ch = chevrons[i];
+            if (u <= EXTERIOR_SPLIT_U) {
+              const s = u / EXTERIOR_SPLIT_U;
+              ch.position.set(K[0] * s, H * s + .056, K[2] * s);
+              ch.quaternion.copy(qSeg1);
+            } else {
+              const s = (u - EXTERIOR_SPLIT_U) / (1 - EXTERIOR_SPLIT_U);
+              ch.position.set(K[0] + L2 * s, H + .064, E[2]);
+              ch.quaternion.copy(qSeg2);
+            }
+            ch.scale.setScalar(active ? 1.10 : 0.88);
+          }
+        };
+      } else if (kind === 'slide_conveyor') {
+        // Biology 2 -> 3: Precision twin-rail glass microscope-slide transport track (exterior climb + horizontal crest!)
+        const ledCol = 0x34d399;
+        b.box([0, .014, 0], [.48, .026, .18], slate, 0, 'metal');
+        b.box([0, .028, 0], [.42, .009, .13], glint, 0, 'metal');
+        lit.box([0, .034, 0], [.34, .008, .020], 0xc084fc);
+        b.box([E[0], H + .014, E[2]], [.18, .026, .48], slate, 0, 'metal');
+        b.box([E[0], H + .028, E[2]], [.13, .009, .42], glint, 0, 'metal');
+        lit.box([E[0], H + .034, E[2]], [.020, .008, .34], ledCol);
+
+        // Segment 1 twin rails & illuminated light-table spine (S0 -> K)
+        for (const sx of [-1, 1]) {
+          b.rod(seg1Pt(0, sx * .16, .038), seg1Pt(1, sx * .16, .038), .020, glint, .020, 10, 'metal');
+          b.rod(seg1Pt(0, sx * hw, .018), seg1Pt(1, sx * hw, .018), .013, slate, .013, 8, 'metal');
+        }
+        lit.boxQ([K[0] * .5, H * .5 + .018, K[2] * .5], [.080, .010, slopeLen], 0x5eead4, qSeg1);
+        for (const s of [0.22, 0.5, 0.78]) {
+          b.boxQ(seg1Pt(s, 0, .010), [.44, .018, .030], slate, qSeg1, 'metal');
+        }
+        // Crest corner plate at K + Segment 2 horizontal microscope delivery rails (K -> E)
+        b.box([K[0], H + .018, K[2]], [.44, .034, .44], slate, 0, 'metal');
+        for (const sz of [-1, 1]) {
+          b.rod([K[0], H + .038, E[2] + sz * .16], [E[0], H + .038, E[2] + sz * .16], .020, glint, .020, 10, 'metal');
+          b.rod([K[0], H + .018, E[2] + sz * hw], [E[0], H + .018, E[2] + sz * hw], .013, slate, .013, 8, 'metal');
+          b.rod([E[0], H + .02, E[2] + sz * hw], [E[0], H + .14, E[2] + sz * hw], .014, slate, .012, 8, 'metal');
+          lit.ball([E[0], H + .152, E[2] + sz * hw], .018, ledCol);
+        }
+        lit.box([K[0] + L2 * .5, H + .018, E[2]], [L2, .010, .080], 0x5eead4);
+
+        // Animated translucent frosted-glass microscope slide carrier (docks cleanly at u = 0 when idle — ZERO teleporting!)
+        const carrier = new T.Group();
+        const cb = new Batch();
+        const cg = new Batch(true);
+        const cl = new Batch(true);
+        cg.box([0, .026, 0], [.38, .022, .32], 0xa5f3fc);
+        cb.box([-.16, .038, 0], [.030, .016, .13], gold, 0, 'metal');
+        cb.box([.16, .038, 0], [.030, .016, .13], gold, 0, 'metal');
+        cl.box([0, .026, -.155], [.34, .014, .014], 0xc084fc);
+        cl.box([0, .026, .155], [.34, .014, .014], 0x34d399);
+        cb.mount(carrier, 'solid', mats);
+        cg.mount(carrier, 'glass', mats);
+        cl.mount(carrier, 'lit', mats);
+        group.add(carrier);
+
+        let posU = 0;
+        let lastTime = 0;
+        animateLink = (progress, active, time) => {
+          const dt = Math.max(0, Math.min(0.1, time - lastTime));
+          lastTime = time;
+          if (active) posU = clamp01(progress);
+          else posU += (0 - posU) * Math.min(1, dt * 4.5);
+
+          const blend = smooth01((posU - (EXTERIOR_SPLIT_U - 0.08)) / 0.16);
+          carrier.quaternion.copy(qSeg1).slerp(qSeg2, blend);
+          if (posU <= EXTERIOR_SPLIT_U) {
+            const s = posU / EXTERIOR_SPLIT_U;
+            carrier.position.set(K[0] * s, H * s + .052, K[2] * s);
+          } else {
+            const s = (posU - EXTERIOR_SPLIT_U) / (1 - EXTERIOR_SPLIT_U);
+            carrier.position.set(K[0] + L2 * s, H + .052, E[2]);
+          }
+        };
+      } else if (kind === 'pneumatic_lift') {
+        // Chemistry 3 -> 4: Clip-free exterior CO2 pneumatic glass elevator shaft + horizontal Summit transfer deck!
+        const topH = 0.88;
+        const liftHw = 0.268;
+        b.box([0, .014, 0], [.54, .026, .20], slate, 0, 'metal');
+        b.box([0, .028, 0], [.48, .009, .14], glint, 0, 'metal');
+        lit.box([0, .034, 0], [.40, .008, .020], 0xfbbf24);
+        b.box([E[0], H + .014, E[2]], [.20, .026, .54], slate, 0, 'metal');
+        b.box([E[0], H + .028, E[2]], [.14, .009, .48], glint, 0, 'metal');
+        lit.box([E[0], H + .034, E[2]], [.020, .008, .40], 0xfbbf24);
+
+        // Twin gleaming borosilicate pneumatic guide columns spaced wide enough to clear full-size upright hollow counters
+        for (const sx of [-1, 1]) {
+          glass.rod(seg1Pt(0, sx * liftHw, .04), seg1Pt(1, sx * liftHw, .06), .024, 0xa5f3fc, .024, 12);
+          b.rod(seg1Pt(0, sx * liftHw, .04), seg1Pt(1, sx * liftHw, .06), .010, gold, .010, 8, 'metal');
+          lit.rod(seg1Pt(0, sx * liftHw, .04), seg1Pt(1, sx * liftHw, .06), .006, 0x4deeea, .006, 6);
+        }
+        // Horizontal frosted-glass transfer bridge (K -> E) strictly above L4's frosted deck + gold Summit pressure gantry
+        b.box([K[0] + L2 * .5, H + .018, E[2]], [L2 + .46, .030, .50], slate, 0, 'metal');
+        glass.box([K[0] + L2 * .5, H + .038, E[2]], [L2 + .40, .014, .44], 0x67e8f9);
+        for (const sz of [-1, 1]) {
+          const pz = E[2] + sz * liftHw;
+          b.rod([E[0], H, pz], [E[0], H + topH, pz], .026, gold, .022, 10, 'metal');
+          b.ball([E[0], H + topH + .03, pz], .038, glint, 'metal');
+          b.rod([K[0], H + .04, pz], [K[0], H + topH, pz], .020, slate, .017, 8, 'metal');
+          b.rod([K[0], H + topH, pz], [E[0], H + topH, pz], .020, gold, .020, 8, 'metal');
+        }
+        b.rod([E[0], H + topH, E[2] - liftHw], [E[0], H + topH, E[2] + liftHw], .022, slate, .022, 8, 'metal');
+        lit.box([E[0], H + topH, E[2]], [.018, .018, liftHw * 1.85], 0xfbbf24);
+
+        // True world-space cyan CO2 feed pipe from L3's pneumatic piston cylinder base directly into lift base S0!
+        const pistonBase = rel(apparatusPoint(3, 0.408, 0.28, 0));
+        const pipeMid: P = [pistonBase[0] * 0.5, 0.14, pistonBase[2] * 0.5];
+        glass.curve([pistonBase, pipeMid, [0, .05, 0]], .036, 0xa5f3fc, 14);
+        lit.curve([pistonBase, pipeMid, [0, .05, 0]], .012, 0x4deeea, 14);
+
+        // Level frosted-glass pneumatic lift carriage (fits cleanly inside ±0.244 inner tube clearance & holds both counters)
+        const carriage = new T.Group();
+        const kb = new Batch();
+        const kg = new Batch(true);
+        const kl = new Batch(true);
+        kb.box([0, 0, 0], [.48, .036, .38], slate, 0, 'metal');
+        kg.box([0, .024, 0], [.46, .024, .36], 0x67e8f9);
+        kl.hoop([0, -.024, 0], .21, .016, 0x4deeea, true);
+        kl.box([0, .034, -.18], [.42, .010, .014], 0xfbbf24);
+        kl.box([0, .034, .18], [.42, .010, .014], 0xfbbf24);
+        kb.mount(carriage, 'solid', mats);
+        kg.mount(carriage, 'glass', mats);
+        kl.mount(carriage, 'lit', mats);
+        group.add(carriage);
+
+        const thrust = part(group, [0, .02, 0], s => {
+          s.rod([0, 0, 0], [K[0], H, K[2]], .040, 0x4deeea, .024, 8);
+        }, 'glass');
+
+        let posU = 0;
+        let lastTime = 0;
+        animateLink = (progress, active, time) => {
+          const dt = Math.max(0, Math.min(0.1, time - lastTime));
+          lastTime = time;
+          if (active) posU = clamp01(progress);
+          else posU += (0 - posU) * Math.min(1, dt * 4.5);
+
+          if (posU <= EXTERIOR_SPLIT_U) {
+            const s = posU / EXTERIOR_SPLIT_U;
+            carriage.position.set(K[0] * s, H * s + .048, K[2] * s);
+            thrust.scale.setScalar(Math.max(0.04, s));
+          } else {
+            const s = (posU - EXTERIOR_SPLIT_U) / (1 - EXTERIOR_SPLIT_U);
+            carriage.position.set(K[0] + L2 * s, H + .048, E[2]);
+            thrust.scale.setScalar(Math.max(0.04, 1 - s * 0.85));
+          }
+        };
+      } else {
+        // Physics 3 -> 4 (winch_cable): Clip-free cantilevered aerial jib-winch hoist sized for full-height hollow counters!
+        const pulleyH = 1.06;
+        const cradleH = 0.50;
+        const lowH = 0.62;
+        const jibY = H + 0.68;
+        const winchHw = 0.24;
+        const cradleBotHw = 0.275;
+        b.box([0, .014, 0], [.54, .026, .20], slate, 0, 'metal');
+        b.box([0, .028, 0], [.48, .009, .14], glint, 0, 'metal');
+        lit.box([0, .034, 0], [.40, .008, .020], 0xfbbf24);
+        b.box([E[0], H + .014, E[2]], [.20, .026, .54], slate, 0, 'metal');
+        b.box([E[0], H + .028, E[2]], [.14, .009, .48], glint, 0, 'metal');
+        lit.box([E[0], H + .034, E[2]], [.020, .008, .40], 0xfbbf24);
+
+        // Lower stanchions at S0 + taut exterior aerial cables landing dead-center into twin brass sheaves at K
+        for (const sx of [-1, 1]) {
+          const base = seg1Pt(0, sx * winchHw, 0);
+          const topLow = seg1Pt(0, sx * winchHw, lowH);
+          const sheave: P = [K[0] + sx * winchHw, jibY, K[2]];
+          b.rod(base, topLow, .024, slate, .020, 10, 'metal');
+          b.ball([topLow[0], topLow[1] + .028, topLow[2]], .034, glint, 'metal');
+          b.rod(topLow, sheave, .014, ivory, .014, 8, 'satin');
+          lit.rod([topLow[0], topLow[1] - .018, topLow[2]], [sheave[0], sheave[1] - .018, sheave[2]], .007, 0xfbbf24, .007, 6);
+          b.shape(new T.TorusGeometry(.054, .016, 8, 18), sheave, [1, 1, 1], glint, rotation([0, 1, 0], pi / 2), 'metal');
+        }
+        // Brass pulley spreader bar connecting the twin sheaves at K + central cantilevered overhead jib monorail to L4!
+        b.rod([K[0] - winchHw, jibY, K[2]], [K[0] + winchHw, jibY, K[2]], .020, gold, .020, 8, 'metal');
+        b.rod([K[0], jibY + .032, K[2]], [E[0], jibY + .032, E[2]], .024, glint, .024, 10, 'metal');
+        lit.rod([K[0], jibY + .012, K[2]], [E[0], jibY + .012, E[2]], .008, 0xfbbf24, .008, 6);
+
+        // Twin A-frame Summit pulley towers on L4 + diagonal truss braces to K (anchors winchPulleyPoint(3) at E + [0, 1.06, 0])
+        for (const sz of [-1, 1]) {
+          const pz = E[2] + sz * winchHw;
+          b.rod([E[0], H, pz], [E[0], H + pulleyH, pz], .030, slate, .024, 10, 'metal');
+          b.ball([E[0], H + pulleyH + .032, pz], .036, glint, 'metal');
+          b.rod([K[0], jibY + .032, K[2]], [E[0], H + pulleyH, pz], .015, slate, .015, 8, 'metal');
+        }
+        b.rod([E[0], H + pulleyH, E[2] - winchHw], [E[0], H + pulleyH, E[2] + winchHw], .024, gold, .024, 8, 'metal');
+        lit.ball([E[0], H + pulleyH, E[2]], .036, 0xfde047);
+
+        // Full-headroom (0.50 tall) wide-stance aerial winch cradle clearing both upright hollow counters with zero clipping!
+        const grapple = new T.Group();
+        const gb = new Batch();
+        const gl = new Batch(true);
+        gb.rod([-winchHw, cradleH, 0], [winchHw, cradleH, 0], .016, gold, .016, 8, 'metal');
+        gb.ball([0, cradleH + .01, 0], .034, glint, 'metal');
+        for (const sx of [-1, 1]) {
+          gb.ball([sx * winchHw, cradleH, 0], .030, gold, 'metal');
+          gb.rod([sx * winchHw, cradleH, 0], [sx * cradleBotHw, .02, 0], .014, glint, .014, 6, 'metal');
+        }
+        gb.box([0, .01, 0], [.56, .028, .36], slate, 0, 'metal');
+        gl.box([0, .026, 0], [.48, .010, .30], 0xfde047);
+        gb.mount(grapple, 'solid', mats);
+        gl.mount(grapple, 'lit', mats);
+        group.add(grapple);
+
+        let posU = 0;
+        let lastTime = 0;
+        animateLink = (progress, active, time) => {
+          const dt = Math.max(0, Math.min(0.1, time - lastTime));
+          lastTime = time;
+          if (active) posU = clamp01(progress);
+          else posU += (0 - posU) * Math.min(1, dt * 4.5);
+
+          if (posU <= EXTERIOR_SPLIT_U) {
+            const s = posU / EXTERIOR_SPLIT_U;
+            const cableY = lowH + s * (jibY - lowH);
+            grapple.position.set(K[0] * s, cableY - cradleH, K[2] * s);
+            grapple.rotation.z = active ? Math.sin(s * pi * 3) * 0.04 * (1 - s) : 0;
+          } else {
+            const s = (posU - EXTERIOR_SPLIT_U) / (1 - EXTERIOR_SPLIT_U);
+            grapple.position.set(K[0] + L2 * s, jibY - cradleH, E[2]);
+            grapple.rotation.z = active ? Math.sin(s * pi * 2) * 0.025 * (1 - s) : 0;
+          }
+        };
       }
-      // Animated prismatic light pulse gliding along the optical stair rail
-      const photon = part(group, [rx, .16, 0], s => {
-        s.ball([0, 0, 0], .052, isGrand ? 0xfef08a : 0x38bdf8);
-      }, 'lit');
-      animateLink = (progress, active, time) => {
-        const u = active ? progress : (time * 0.42 + fromTier * 0.25) % 1;
-        photon.position.set(rx, u * H + .16, u * L);
-        photon.scale.setScalar(active ? 1.5 : 0.8);
-      };
     }
 
     b.mount(group, 'solid', mats);
     lit.mount(group, 'lit', mats);
     glass.mount(group, 'glass', mats);
-    group.userData.animateLink = animateLink;
+    group.userData = {
+      island,
+      fromTier,
+      toTier: fromTier + 1,
+      kind,
+      conduit,
+      baseY: anchors.start.y,
+      animateLink,
+    };
     animateLink?.(0, false, 0);
     return group;
   } finally {
@@ -1443,8 +1869,14 @@ export function createCourseLink(island: Island, fromTier: number, materials?: M
   }
 }
 
-export function updateCourseLink(group: T.Group | null, progress: number, active: boolean, time: number): void {
-  group?.userData.animateLink?.(progress, active, time);
+export function updateCourseLink(
+  group: T.Group | null,
+  progress: number,
+  active: boolean,
+  time: number,
+  dimmed = false,
+): void {
+  group?.userData.animateLink?.(progress, active, time, dimmed);
 }
 
 export function createIsland(island: Island, tier: number, materials?: MaterialSet): T.Group {
@@ -1461,8 +1893,8 @@ export function createIsland(island: Island, tier: number, materials?: MaterialS
 
     // Apparatus centered cleanly behind the two front counter bays
     const root = new T.Group();
-    root.position.set(0, 0, -0.20);
-    root.scale.setScalar(0.74);
+    root.position.set(0, 0, APPARATUS_OFFSET_Z);
+    root.scale.setScalar(APPARATUS_SCALE);
     terrace.add(root);
 
     const rig = { root, b: new Batch(), lit: new Batch(true), glass: new Batch(true) };

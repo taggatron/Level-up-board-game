@@ -32,22 +32,22 @@ const WORLDS = {
   physics: {
     title: 'Sky Launcher', subject: 'Physics', puzzles: PHYSICS, Scene: Physics, Icon: Atom,
     art: physicsArt, artPos: 'center 45%',
-    links: 'Ballistic arcs · Bungee · Winch',
+    links: 'Rail launch · Flight gate · Bungee · Winch',
   },
   chemistry: {
     title: 'Crystal Lift', subject: 'Chemistry', puzzles: CHEMISTRY, Scene: Chemistry, Icon: FlaskConical,
     art: chemistryArt, artPos: 'center 48%',
-    links: 'Crystal stairs · Gas pipe · Lift gantry',
+    links: 'Glass gas tubes · Fizz siphon · CO₂ lift',
   },
   biology: {
     title: 'Fern Hollow', subject: 'Biology', puzzles: BIOLOGY, Scene: Biology, Icon: Leaf,
     art: biologyArt, artPos: 'center 42%',
-    links: 'Bio-canopy · Double-helix arch',
+    links: 'Leaf conveyor · Slide track · DNA helix',
   },
   optics: {
     title: 'Cloud Beacon', subject: 'Optics', puzzles: OPTICS, Scene: Optics, Icon: Sparkles,
     art: opticsArt, artPos: 'center 36%',
-    links: 'Photonic bridge · Prismatic stairs',
+    links: 'Mirror beam · Prism rays · Beacon light',
   },
 };
 

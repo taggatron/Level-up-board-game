@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowRight, Check, Flag, Flame, Lightbulb, LockKeyhole, Orbit, Rocket, Sparkles } from 'lucide-react';
 import { POWERS, SUMMIT, type Climb, type Island } from './ascent';
 import { REWARD_POINTS } from '../game/boardThemes';
@@ -28,8 +28,49 @@ const successTitles: Record<Island, string> = {
 export const GameContext = createContext<Game | null>(null);
 
 export function Counter({ style }: { style?: CSSProperties }) {
+  const uid = useId().replace(/:/g, '');
+  const sideGrad = `${uid}-side`;
+  const wallGrad = `${uid}-wall`;
+  const faceGrad = `${uid}-face`;
   return <span className="sa-token" aria-hidden="true" style={style}>
-    <i /><b className="sa-fire"><b /><b /><b /></b>
+    <svg className="sa-token-svg" viewBox="0 0 100 76" fill="none">
+      <defs>
+        <linearGradient id={sideGrad} x1="0" y1="0" x2="1" y2="0.18">
+          <stop offset="0%" stopColor="#a85a08" />
+          <stop offset="16%" stopColor="#ffd450" />
+          <stop offset="72%" stopColor="#df8b0e" />
+          <stop offset="100%" stopColor="#9c4e06" />
+        </linearGradient>
+        <linearGradient id={wallGrad} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#8f4906" />
+          <stop offset="60%" stopColor="#c4740d" />
+          <stop offset="100%" stopColor="#e59a18" />
+        </linearGradient>
+        <linearGradient id={faceGrad} x1="0.1" y1="0" x2="0.9" y2="1">
+          <stop offset="0%" stopColor="#fffb9c" />
+          <stop offset="58%" stopColor="#ffce1a" />
+          <stop offset="100%" stopColor="#f7b914" />
+        </linearGradient>
+      </defs>
+      <path
+        fillRule="evenodd"
+        fill={`url(#${sideGrad})`}
+        d="M19 14 H81 A13 11 0 0 1 94 25 V59 A13 11 0 0 1 81 70 H19 A13 11 0 0 1 6 59 V25 A13 11 0 0 1 19 14 Z M29 25 A4 4 0 0 0 25 29 V54 A4 4 0 0 0 29 58 H71 A4 4 0 0 0 75 54 V29 A4 4 0 0 0 71 25 Z"
+      />
+      <path
+        fill={`url(#${wallGrad})`}
+        d="M25 16 H75 V29 A4 4 0 0 0 71 25 H29 A4 4 0 0 0 25 29 Z"
+      />
+      <path
+        fillRule="evenodd"
+        fill={`url(#${faceGrad})`}
+        stroke="#fff7b8"
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+        d="M19 4 H81 A13 11 0 0 1 94 15 V49 A13 11 0 0 1 81 60 H19 A13 11 0 0 1 6 49 V15 A13 11 0 0 1 19 4 Z M29 16 A4 4 0 0 0 25 20 V44 A4 4 0 0 0 29 48 H71 A4 4 0 0 0 75 44 V20 A4 4 0 0 0 71 16 Z"
+      />
+    </svg>
+    <b className="sa-fire"><b /><b /><b /></b>
   </span>;
 }
 

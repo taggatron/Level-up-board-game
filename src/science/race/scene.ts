@@ -1,25 +1,32 @@
 import * as T from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { getRuntimeGraphicsProfile, type GraphicsTier } from '../../game/graphicsProfile';
 import { SUMMIT, type Island } from '../ascent';
 import { createSpaceEnvironment } from '../spaceBackground';
 import {
-  bungeeAnchorPoint, createCourseLink, createIsland, createMaterialSet, deckClusterIds,
-  isPhysicalLink, linkFrame, linkKind, linkSurfacePoint,
+  apparatusPoint, bungeeAnchorPoint, createCourseLink, createIsland, createMaterialSet, deckClusterIds,
+  EXTERIOR_SPLIT_U, exteriorKneePoint, isApparatusConduit, isPhysicalLink, linkFrame, linkKind, linkSurfacePoint,
+  OPTICS_L3_ALIGN_VALUE, OPTICS_MIRROR_AIM_RAD, PHYSICS_L1_GATE_ALIGN_VALUE,
   PLATFORM_BASE_HALF_D, PLATFORM_BASE_HALF_W,
-  tierPosition, updateCourseLink, updateInstrument,
+  tierPosition, updateCourseLink, updateInstrument, winchPulleyPoint,
 } from './models';
 import { puzzleAt, rival, type RaceState, type Seat } from './raceEngine';
 
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 const UP = vec(0, 1, 0);
+const RIGHT = vec(1, 0, 0);
+const _morphQuat = new T.Quaternion();
+const _tiltQuat = new T.Quaternion();
 const GOLD = 0xffcf3d, RED = 0xff5452;
 const clamp = (x: number) => T.MathUtils.clamp(x, 0, 1);
 const smooth = (x: number) => x * x * (3 - 2 * x);
+const seg = (k: number, a: number, b: number) => clamp((k - a) / (b - a));
 
+export const TRANSITION_DURATION_MS = 1650;
 export const COUNTER_DOCK_X = { 0: -0.39, 1: 0.39 } as const;
 export const COUNTER_DOCK_OFFSET = { y: 0.006, z: 0.46 } as const;
-export const COUNTER_CORE_Y = { 0: 0.118, 1: 0.195 } as const;
+export const COUNTER_CORE_Y = { 0: 0.209, 1: 0.153 } as const;
+const COUNTER_OVERLAY_Y = { 0: 0.22, 1: 0.22 } as const;
+const COUNTER_OVERLAY_Y_SCALE = { 0: 0.86, 1: 0.88 } as const;
 
 // Sits cleanly above the 0.74-scaled summit chalice rim (y = 0.92) & flagpole (dist = 0.70).
 export const SUMMIT_CELEBRATION_ORIGIN = { x: 0, y: 1.18, z: -0.20 } as const;
@@ -117,11 +124,10 @@ function createStudioEnvironment(renderer: T.WebGLRenderer): T.WebGLRenderTarget
   }
 }
 
-export function createCounterCore(seat: Seat, useClearcoat: boolean) {
-  const core = new T.Group();
+function createCounterMaterial(seat: Seat, useClearcoat: boolean) {
   const colour = seat === 0 ? GOLD : RED;
   const emissiveHex = seat === 0 ? 0xf59e0b : 0xff4d5a;
-  const material = useClearcoat
+  return useClearcoat
     ? new T.MeshPhysicalMaterial({
         color: colour, roughness: 0.18, metalness: 0.12, clearcoat: 0.85, clearcoatRoughness: 0.12,
         emissive: emissiveHex, emissiveIntensity: 0.34, envMapIntensity: 1.25,
@@ -130,45 +136,893 @@ export function createCounterCore(seat: Seat, useClearcoat: boolean) {
         color: colour, roughness: 0.24, metalness: 0.16,
         emissive: emissiveHex, emissiveIntensity: 0.34, envMapIntensity: 1.1,
       });
-  const trim = new T.MeshStandardMaterial({
-    color: seat ? 0xffb7a5 : 0xfff5ba, roughness: 0.24, metalness: 0.22,
-    emissive: seat ? 0xff705c : 0xffdf70, emissiveIntensity: 0.32,
-  });
+}
+
+function traceRoundedRect(hw: number, hh: number, r: number, clockwise: boolean, path: T.Path) {
+  if (!clockwise) {
+    path.moveTo(-hw + r, -hh);
+    path.lineTo(hw - r, -hh);
+    path.quadraticCurveTo(hw, -hh, hw, -hh + r);
+    path.lineTo(hw, hh - r);
+    path.quadraticCurveTo(hw, hh, hw - r, hh);
+    path.lineTo(-hw + r, hh);
+    path.quadraticCurveTo(-hw, hh, -hw, hh - r);
+    path.lineTo(-hw, -hh + r);
+    path.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  } else {
+    path.moveTo(-hw + r, -hh);
+    path.quadraticCurveTo(-hw, -hh, -hw, -hh + r);
+    path.lineTo(-hw, hh - r);
+    path.quadraticCurveTo(-hw, hh, -hw + r, hh);
+    path.lineTo(hw - r, hh);
+    path.quadraticCurveTo(hw, hh, hw, hh - r);
+    path.lineTo(hw, -hh + r);
+    path.quadraticCurveTo(hw, -hh, hw - r, -hh);
+    path.lineTo(-hw + r, -hh);
+  }
+}
+
+function traceRoundedTriangle(radius: number, cornerOffset: number, clockwise: boolean, path: T.Path) {
+  const c = Math.cos(Math.PI / 6);
+  const s = Math.sin(Math.PI / 6);
+  const verts: readonly [number, number][] = clockwise
+    ? [[0, radius], [radius * c, -radius * s], [-radius * c, -radius * s]]
+    : [[0, radius], [-radius * c, -radius * s], [radius * c, -radius * s]];
+  const edgeLen = Math.sqrt(3) * radius;
+  const f = cornerOffset / edgeLen;
+  for (let i = 0; i < 3; i++) {
+    const prev = verts[(i + 2) % 3];
+    const cur = verts[i];
+    const next = verts[(i + 1) % 3];
+    const inX = cur[0] + (prev[0] - cur[0]) * f;
+    const inY = cur[1] + (prev[1] - cur[1]) * f;
+    const outX = cur[0] + (next[0] - cur[0]) * f;
+    const outY = cur[1] + (next[1] - cur[1]) * f;
+    if (i === 0) path.moveTo(inX, inY);
+    else path.lineTo(inX, inY);
+    path.quadraticCurveTo(cur[0], cur[1], outX, outY);
+  }
+  path.closePath();
+}
+
+const HOLLOW_COUNTER_EXTRUDE = {
+  depth: 0.068,
+  bevelEnabled: true,
+  bevelSize: 0.016,
+  bevelThickness: 0.016,
+  bevelSegments: 3,
+  curveSegments: 8,
+} as const;
+
+// True open-centered hollow Science Ascent counters (no center fills), matching the main game & app icon.
+export function createCounterCore(seat: Seat, useClearcoat: boolean) {
+  const core = new T.Group();
+  const material = createCounterMaterial(seat, useClearcoat);
   if (seat === 0) {
-    const tile = new T.Mesh(new RoundedBoxGeometry(0.48, 0.23, 0.48, 3, 0.048), material);
-    const inlay = new T.Mesh(new RoundedBoxGeometry(0.26, 0.022, 0.26, 2, 0.008),
-      new T.MeshStandardMaterial({ color: 0xb85f06, roughness: 0.32, metalness: 0.35 }));
-    const top = new T.Mesh(new RoundedBoxGeometry(0.20, 0.020, 0.20, 2, 0.008), trim);
-    inlay.position.y = 0.118;
-    top.position.y = 0.122;
-    core.add(tile, inlay, top);
+    const shape = new T.Shape();
+    traceRoundedRect(0.191, 0.191, 0.046, false, shape);
+    const hole = new T.Path();
+    traceRoundedRect(0.118, 0.118, 0.022, true, hole);
+    shape.holes.push(hole);
+    const geo = new T.ExtrudeGeometry(shape, HOLLOW_COUNTER_EXTRUDE);
+    geo.translate(0, 0, -HOLLOW_COUNTER_EXTRUDE.depth / 2);
+    const frame = new T.Mesh(geo, material);
+    frame.name = 'yellow-counter-body';
+    core.add(frame);
     core.position.y = COUNTER_CORE_Y[0];
   } else {
-    const face = new T.Shape();
-    face.moveTo(0, 0.28);
-    face.lineTo(-0.28, -0.17);
-    face.lineTo(0.28, -0.17);
-    face.closePath();
-    const wedge = new T.Mesh(
-      new T.ExtrudeGeometry(face, { depth: 0.21, bevelSize: 0.032, bevelThickness: 0.034, bevelSegments: 3 }),
-      material,
-    );
-    wedge.position.z = -0.105;
-    // Front/back faces sit at z = ±0.139; emblems seat flush inside with <= 0.005 proud relief.
-    const markGeo = new T.ExtrudeGeometry(face, { depth: 0.012, bevelEnabled: false });
-    const markFront = new T.Mesh(markGeo, trim);
-    markFront.name = 'red-emblem-front';
-    markFront.scale.setScalar(0.43);
-    markFront.position.z = 0.137;
-    const markBack = new T.Mesh(markGeo, trim);
-    markBack.name = 'red-emblem-back';
-    markBack.scale.setScalar(0.43);
-    markBack.rotation.y = Math.PI;
-    markBack.position.z = -0.137;
-    core.add(wedge, markFront, markBack);
+    const shape = new T.Shape();
+    traceRoundedTriangle(0.270, 0.052, false, shape);
+    const hole = new T.Path();
+    traceRoundedTriangle(0.148, 0.026, true, hole);
+    shape.holes.push(hole);
+    const geo = new T.ExtrudeGeometry(shape, HOLLOW_COUNTER_EXTRUDE);
+    geo.translate(0, 0, -HOLLOW_COUNTER_EXTRUDE.depth / 2);
+    const frame = new T.Mesh(geo, material);
+    frame.name = 'red-counter-body';
+    core.add(frame);
     core.position.y = COUNTER_CORE_Y[1];
   }
   return core;
+}
+
+// Sculpted 3D leaf-morph form for Biology pluck-and-conveyor transitions (matches team colour).
+export function createCounterLeaf(seat: Seat, useClearcoat: boolean) {
+  const group = new T.Group();
+  group.name = `counter-leaf-${seat}`;
+  const bladeShape = new T.Shape();
+  bladeShape.moveTo(0, -0.29);
+  bladeShape.lineTo(0.024, -0.29);
+  bladeShape.lineTo(0.020, -0.17);
+  bladeShape.bezierCurveTo(0.24, -0.13, 0.28, 0.08, 0, 0.34);
+  bladeShape.bezierCurveTo(-0.28, 0.08, -0.24, -0.13, -0.020, -0.17);
+  bladeShape.lineTo(-0.024, -0.29);
+  bladeShape.closePath();
+
+  const bladeGeo = new T.ExtrudeGeometry(bladeShape, {
+    depth: 0.022, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.010, bevelSegments: 2,
+  });
+  const blade = new T.Mesh(bladeGeo, createCounterMaterial(seat, useClearcoat));
+  blade.rotation.x = Math.PI / 2;
+  blade.position.y = 0.026;
+  group.add(blade);
+
+  const veinMat = new T.MeshStandardMaterial({
+    color: seat === 0 ? 0xfff5ba : 0xffc6bc,
+    roughness: 0.25, metalness: 0.15,
+    emissive: seat === 0 ? 0xfde047 : 0xff8a7a,
+    emissiveIntensity: 0.48,
+  });
+  const midrib = new T.Mesh(new T.BoxGeometry(0.024, 0.012, 0.48), veinMat);
+  midrib.position.set(0, 0.038, 0.02);
+  group.add(midrib);
+  for (const [zOff, len] of [[-0.06, 0.19], [0.06, 0.15], [0.16, 0.09]] as const) {
+    for (const sx of [-1, 1]) {
+      const sideVein = new T.Mesh(new T.BoxGeometry(len, 0.010, 0.015), veinMat);
+      sideVein.position.set(sx * len * 0.42, 0.038, zOff + 0.03);
+      sideVein.rotation.y = -sx * 0.56;
+      group.add(sideVein);
+    }
+  }
+
+  // Translucent blue-black iodine reaction sheen pulsed on Biology L2 -> L3 spotting plate
+  const iodine = new T.Mesh(
+    bladeGeo,
+    new T.MeshBasicMaterial({
+      color: 0x4c1d95, transparent: true, opacity: 0.68, depthWrite: false,
+    }),
+  );
+  iodine.name = 'leaf-iodine-sheen';
+  iodine.rotation.x = Math.PI / 2;
+  iodine.position.y = 0.033;
+  iodine.scale.set(0.92, 0.92, 1.02);
+  iodine.visible = false;
+  group.add(iodine);
+
+  group.position.y = 0.028;
+  group.visible = false;
+  return { leaf: group, iodine };
+}
+
+export interface CounterTransitionPose {
+  position: T.Vector3;
+  coreScale: T.Vector3;
+  rotation: T.Euler;
+  leafMorph: number;
+  iodinePulse: number;
+  photonGlow: number;
+  gasBubble: number;
+  linkU: number;
+  linkActive: boolean;
+  showTrail: boolean;
+  trailColor: number;
+  hasTether: boolean;
+  tetherFrom: T.Vector3;
+  tetherTo: T.Vector3;
+}
+
+export function createTransitionPose(): CounterTransitionPose {
+  return {
+    position: new T.Vector3(),
+    coreScale: new T.Vector3(1, 1, 1),
+    rotation: new T.Euler(0, 0, 0, 'YXZ'),
+    leafMorph: 0,
+    iodinePulse: 0,
+    photonGlow: 0,
+    gasBubble: 0,
+    linkU: 0,
+    linkActive: false,
+    showTrail: false,
+    trailColor: 0xfde047,
+    hasTether: false,
+    tetherFrom: new T.Vector3(),
+    tetherTo: new T.Vector3(),
+  };
+}
+
+const _p0 = new T.Vector3();
+const _p1 = new T.Vector3();
+const _p2 = new T.Vector3();
+const _p3 = new T.Vector3();
+const _p4 = new T.Vector3();
+const _hop = new T.Vector3();
+
+function setCenteredPos(out: T.Vector3, worldCenter: T.Vector3, seat: Seat) {
+  out.set(worldCenter.x, worldCenter.y - COUNTER_CORE_Y[seat], worldCenter.z);
+}
+
+function hopBetween(a: T.Vector3, b: T.Vector3, u: number, lift: number, out: T.Vector3) {
+  out.lerpVectors(a, b, smooth(u));
+  out.y += Math.sin(u * Math.PI) * lift;
+}
+
+// Pure, zero-allocation choreography engine for all 16 bespoke 1-tier Science Ascent transitions.
+export function evaluateCounterTransition(
+  island: Island,
+  fromTier: number,
+  seat: Seat,
+  kRaw: number,
+  dockA: T.Vector3,
+  dockB: T.Vector3,
+  bobFrom: number,
+  bobTo: number,
+  out: CounterTransitionPose = createTransitionPose(),
+): CounterTransitionPose {
+  const k = clamp(kRaw);
+  const kind = linkKind(island, fromTier);
+  const teamCol = seat === 0 ? 0xfde047 : 0xff7b6b;
+
+  out.coreScale.set(1, 1, 1);
+  out.rotation.set(0, 0, 0, 'YXZ');
+  out.leafMorph = 0;
+  out.iodinePulse = 0;
+  out.photonGlow = 0;
+  out.gasBubble = 0;
+  out.linkU = 0;
+  out.linkActive = false;
+  out.showTrail = false;
+  out.trailColor = teamCol;
+  out.hasTether = false;
+
+  if (k <= 0) {
+    out.position.copy(dockA);
+    return out;
+  }
+  if (k >= 1) {
+    out.position.copy(dockB);
+    return out;
+  }
+
+  // ==================== OPTICS (CLOUD BEACON) ====================
+  if (kind === 'light_reflection') {
+    // Counter rises into top of L0 light beam generator, shrinks, shoots down beam, reflects off mirror straight into L1 prism!
+    apparatusPoint(0, -0.30, 1.56, 0, _p0); _p0.y += bobFrom; // Top open aperture of light generator
+    apparatusPoint(0, -0.30, 1.12, 0, _p1); _p1.y += bobFrom; // Bottom emitter nozzle
+    apparatusPoint(0, -0.30, 0.442, 0, _p2); _p2.y += bobFrom; // Mirror reflection point
+    apparatusPoint(1, -0.44, 0.82, 0, _p3); _p3.y += bobTo;    // L1 prism entry face
+    apparatusPoint(1, -0.02, 0.82, 0, _p4); _p4.y += bobTo;    // L1 prism exit
+    out.trailColor = 0xfff3a0;
+
+    if (k < 0.24) {
+      const u = seg(k, 0, 0.24);
+      setCenteredPos(_hop, _p0, seat);
+      hopBetween(dockA, _hop, u, 0.32, out.position);
+      const sc = T.MathUtils.lerp(1, 0.64, smooth(u));
+      out.coreScale.setScalar(sc);
+      out.rotation.y = u * Math.PI * 0.5;
+      out.rotation.x = Math.sin(u * Math.PI) * 0.25;
+    } else if (k < 0.40) {
+      // Dive into top of light beam generator & shrink down to photon-packet size
+      const u = seg(k, 0.24, 0.40);
+      _hop.lerpVectors(_p0, _p1, smooth(u));
+      setCenteredPos(out.position, _hop, seat);
+      const sc = T.MathUtils.lerp(0.64, 0.26, smooth(u));
+      out.coreScale.set(sc * 0.9, sc * 1.18, sc * 0.9);
+      out.photonGlow = smooth(u);
+      out.rotation.y = Math.PI * 0.5 + u * Math.PI;
+    } else if (k < 0.54) {
+      // Shoot straight down the vertical light beam from emitter to mirror
+      const u = seg(k, 0.40, 0.54);
+      _hop.lerpVectors(_p1, _p2, u);
+      setCenteredPos(out.position, _hop, seat);
+      out.coreScale.set(0.22, 0.34, 0.22);
+      out.photonGlow = 1;
+      out.showTrail = true;
+      out.rotation.y = Math.PI * 1.5 + u * Math.PI;
+    } else if (k < 0.84) {
+      // Reflect cleanly off the mirror straight along the light beam into L1's prism!
+      const u = seg(k, 0.54, 0.84);
+      if (u < 0.85) {
+        const bu = u / 0.85;
+        _hop.lerpVectors(_p2, _p3, bu);
+        out.linkU = bu;
+      } else {
+        const pu = (u - 0.85) / 0.15;
+        _hop.lerpVectors(_p3, _p4, pu);
+        out.linkU = 1;
+      }
+      setCenteredPos(out.position, _hop, seat);
+      out.coreScale.set(0.32, 0.24, 0.24);
+      out.photonGlow = 1;
+      out.linkActive = true;
+      out.showTrail = true;
+      out.rotation.y = u * Math.PI * 2;
+    } else {
+      // Emerge from prism & re-expand onto L1 dock bay
+      const u = seg(k, 0.84, 1.0);
+      setCenteredPos(_hop, _p4, seat);
+      hopBetween(_hop, dockB, u, 0.22, out.position);
+      const sc = T.MathUtils.lerp(0.28, 1.0, smooth(u));
+      out.coreScale.setScalar(sc);
+      out.photonGlow = 1 - smooth(u);
+      out.linkU = 1;
+      out.rotation.y = (1 - smooth(u)) * Math.PI * 0.5;
+    }
+    return out;
+  }
+
+  if (kind === 'rainbow_beam') {
+    // Optics 1 -> 2: Counter enters L1 prism, shrinks, refracts & rides 7-colour rainbow beam through L2 lens rack
+    apparatusPoint(1, -0.34, 0.82, 0, _p0); _p0.y += bobFrom;
+    apparatusPoint(1, -0.06, 0.82, 0, _p1); _p1.y += bobFrom;
+    apparatusPoint(2, 0, 0.92, 0, _p2); _p2.y += bobTo;
+    out.trailColor = 0x4deeea;
+
+    if (k < 0.24) {
+      const u = seg(k, 0, 0.24);
+      setCenteredPos(_hop, _p0, seat);
+      hopBetween(dockA, _hop, u, 0.24, out.position);
+      out.coreScale.setScalar(T.MathUtils.lerp(1, 0.28, smooth(u)));
+      out.photonGlow = smooth(u);
+      out.rotation.y = u * Math.PI;
+    } else if (k < 0.36) {
+      const u = seg(k, 0.24, 0.36);
+      _hop.lerpVectors(_p0, _p1, u);
+      setCenteredPos(out.position, _hop, seat);
+      out.coreScale.set(0.36, 0.24, 0.24);
+      out.photonGlow = 1;
+      out.showTrail = true;
+    } else if (k < 0.82) {
+      const u = seg(k, 0.36, 0.82);
+      _hop.lerpVectors(_p1, _p2, u);
+      setCenteredPos(out.position, _hop, seat);
+      out.coreScale.set(0.34, 0.24, 0.24);
+      out.photonGlow = 1;
+      out.linkU = u;
+      out.linkActive = true;
+      out.showTrail = true;
+      out.rotation.y = u * Math.PI * 2;
+    } else {
+      const u = seg(k, 0.82, 1.0);
+      setCenteredPos(_hop, _p2, seat);
+      hopBetween(_hop, dockB, u, 0.22, out.position);
+      out.coreScale.setScalar(T.MathUtils.lerp(0.28, 1.0, smooth(u)));
+      out.photonGlow = 1 - smooth(u);
+      out.linkU = 1;
+    }
+    return out;
+  }
+
+  if (kind === 'focused_beam') {
+    // Optics 2 -> 3: Counter enters L2 convex lens, pinches smallest through mid-air focal point, collimates into L3 beacon
+    apparatusPoint(2, 0, 0.92, 0, _p0); _p0.y += bobFrom;
+    apparatusPoint(3, -0.62, 1.213, 0, _p1); _p1.y += bobTo;
+    apparatusPoint(3, 0.29, 1.211, 0, _p2); _p2.y += bobTo;
+    out.trailColor = 0x7ef2ff;
+
+    if (k < 0.22) {
+      const u = seg(k, 0, 0.22);
+      setCenteredPos(_hop, _p0, seat);
+      hopBetween(dockA, _hop, u, 0.24, out.position);
+      out.coreScale.setScalar(T.MathUtils.lerp(1, 0.34, smooth(u)));
+      out.photonGlow = smooth(u);
+    } else if (k < 0.72) {
+      const u = seg(k, 0.22, 0.72);
+      _hop.lerpVectors(_p0, _p1, u);
+      setCenteredPos(out.position, _hop, seat);
+      // Pinch tightest right at the real focal point (u = 0.5)
+      const pinch = 1 - 0.48 * Math.exp(-Math.pow((u - 0.5) / 0.16, 2));
+      out.coreScale.setScalar(0.34 * pinch);
+      out.photonGlow = 1;
+      out.linkU = u;
+      out.linkActive = true;
+      out.showTrail = true;
+      out.rotation.y = u * Math.PI * 2;
+    } else if (k < 0.84) {
+      const u = seg(k, 0.72, 0.84);
+      _hop.lerpVectors(_p1, _p2, u);
+      setCenteredPos(out.position, _hop, seat);
+      out.coreScale.setScalar(0.30);
+      out.photonGlow = 1;
+      out.linkU = 1;
+      out.linkActive = true;
+      out.showTrail = true;
+    } else {
+      const u = seg(k, 0.84, 1.0);
+      setCenteredPos(_hop, _p2, seat);
+      hopBetween(_hop, dockB, u, 0.22, out.position);
+      out.coreScale.setScalar(T.MathUtils.lerp(0.30, 1.0, smooth(u)));
+      out.photonGlow = 1 - smooth(u);
+      out.linkU = 1;
+    }
+    return out;
+  }
+
+  if (kind === 'beacon_beam') {
+    // Optics 3 -> 4: Counter enters L3 lighthouse lantern, shrinks, and rockets straight up the golden searchlight beam!
+    apparatusPoint(3, 0.29, 1.211, 0, _p0); _p0.y += bobFrom;
+    apparatusPoint(4, 0, 1.36, 0, _p1); _p1.y += bobTo;
+    out.trailColor = 0xfef08a;
+
+    if (k < 0.26) {
+      const u = seg(k, 0, 0.26);
+      setCenteredPos(_hop, _p0, seat);
+      hopBetween(dockA, _hop, u, 0.26, out.position);
+      out.coreScale.setScalar(T.MathUtils.lerp(1, 0.28, smooth(u)));
+      out.photonGlow = smooth(u);
+    } else if (k < 0.80) {
+      const u = seg(k, 0.26, 0.80);
+      _hop.lerpVectors(_p0, _p1, smooth(u));
+      setCenteredPos(out.position, _hop, seat);
+      out.coreScale.setScalar(0.28 + 0.08 * u);
+      out.photonGlow = 1;
+      out.linkU = u;
+      out.linkActive = true;
+      out.showTrail = true;
+      out.rotation.y = u * Math.PI * 3;
+    } else {
+      const u = seg(k, 0.80, 1.0);
+      setCenteredPos(_hop, _p1, seat);
+      hopBetween(_hop, dockB, u, 0.26, out.position);
+      out.coreScale.setScalar(T.MathUtils.lerp(0.36, 1.0, smooth(u)));
+      out.photonGlow = 1 - smooth(u);
+      out.linkU = 1;
+    }
+    return out;
+  }
+
+  // ==================== BIOLOGY (FERN HOLLOW) ====================
+  if (kind === 'leaf_conveyor' || kind === 'sun_conveyor') {
+    // Counter hops to fern, deforms into leaf shape, gets 'plucked' cleanly into open right-hand space
+    // onto the exterior-climb + horizontal crest conveyor belt, then reforms on next dock bay!
+    const lx = fromTier === 0 ? 0.24 : 0.14;
+    const ly = fromTier === 0 ? 0.72 : 0.64;
+    apparatusPoint(fromTier, lx, ly, 0.08, _p0); _p0.y += bobFrom;
+    linkSurfacePoint(island, fromTier, 0, _p1); _p1.y += bobFrom;
+    exteriorKneePoint(fromTier, _p3); _p3.y += bobTo + 0.068;
+    linkSurfacePoint(island, fromTier, 1, _p2); _p2.y += bobTo;
+    const seg1Horiz = Math.hypot(_p3.x - _p1.x, _p3.z - _p1.z);
+    const pitch1 = Math.atan2(_p3.y - _p1.y, seg1Horiz);
+    const rawYaw1 = Math.atan2(_p3.x - _p1.x, _p3.z - _p1.z);
+    const yaw1 = rawYaw1 < 0 ? rawYaw1 + Math.PI * 2 : rawYaw1; // ~+PI (pointing -Z up exterior incline)
+    const yaw2 = Math.PI / 2;                                   // +PI/2 (turning right +X onto upper deck)
+
+    if (k < 0.22) {
+      // Hop onto fern frond & smoothly deform counter shape into a camera-readable sculpted leaf
+      const u = seg(k, 0, 0.22);
+      hopBetween(dockA, _p0, u, 0.22, out.position);
+      out.leafMorph = smooth(u);
+      out.rotation.set(0.62 * smooth(u), 0.25 * smooth(u), -0.45 * smooth(u), 'YXZ');
+    } else if (k < 0.38) {
+      // Tactile "pluck" off the fern stem: tiny tension tug then graceful leaf-flutter arc onto conveyor start drum!
+      const u = seg(k, 0.22, 0.38);
+      out.leafMorph = 1;
+      if (u < 0.26) {
+        const tug = Math.sin((u / 0.26) * Math.PI);
+        out.position.copy(_p0);
+        out.position.x -= tug * 0.07;
+        out.position.y -= tug * 0.05;
+        out.rotation.set(0.62, 0.25, -0.45 - tug * 0.24, 'YXZ');
+      } else {
+        const pu = (u - 0.26) / 0.74;
+        const sp = smooth(pu);
+        hopBetween(_p0, _p1, pu, 0.26, out.position);
+        const flutter = Math.sin(pu * Math.PI * 2) * 0.26 * (1 - pu);
+        out.rotation.set(
+          T.MathUtils.lerp(0.62, -pitch1, sp),
+          T.MathUtils.lerp(0.25, yaw1, sp),
+          -0.45 * (1 - sp) + flutter,
+          'YXZ',
+        );
+      }
+      out.linkActive = true;
+    } else if (k < 0.82) {
+      // Ride flat as a plucked leaf smoothly up the exterior belt, round the crest drum, and glide onto upper deck!
+      const u = seg(k, 0.38, 0.82);
+      linkSurfacePoint(island, fromTier, u, out.position);
+      out.position.y += bobFrom + Math.abs(Math.sin(u * 8 * Math.PI)) * 0.010;
+      const cornerBlend = smooth(seg(u, EXTERIOR_SPLIT_U - 0.08, EXTERIOR_SPLIT_U + 0.08));
+      out.leafMorph = 1;
+      out.linkU = u;
+      out.linkActive = true;
+      out.rotation.set(
+        T.MathUtils.lerp(-pitch1, 0, cornerBlend),
+        T.MathUtils.lerp(yaw1, yaw2, cornerBlend),
+        Math.sin(u * Math.PI * 6) * 0.04,
+        'YXZ',
+      );
+    } else {
+      // Pop off horizontal conveyor exit roller & morph cleanly back from leaf into counter on next dock bay
+      const u = seg(k, 0.82, 1.0);
+      hopBetween(_p2, dockB, u, 0.20, out.position);
+      out.leafMorph = 1 - smooth(u);
+      out.linkU = 1;
+      out.rotation.set(0, yaw2 * (1 - smooth(u)), 0, 'YXZ');
+    }
+    return out;
+  }
+
+  if (kind === 'slide_conveyor') {
+    // Biology 2 -> 3: Counter hops onto L2 iodine plate, flattens into leaf specimen with iodine pulse, rides exterior glass slide track!
+    apparatusPoint(2, 0, 0.30, 0, _p0); _p0.y += bobFrom;
+    linkSurfacePoint(island, 2, 0, _p1); _p1.y += bobFrom;
+    exteriorKneePoint(2, _p3); _p3.y += bobTo + 0.092;
+    linkSurfacePoint(island, 2, 1, _p2); _p2.y += bobTo;
+    const seg1Horiz = Math.hypot(_p3.x - _p1.x, _p3.z - _p1.z);
+    const pitch1 = Math.atan2(_p3.y - _p1.y, seg1Horiz);
+    const rawYaw1 = Math.atan2(_p3.x - _p1.x, _p3.z - _p1.z);
+    const yaw1 = rawYaw1 < 0 ? rawYaw1 + Math.PI * 2 : rawYaw1;
+    const yaw2 = Math.PI / 2;
+
+    if (k < 0.24) {
+      const u = seg(k, 0, 0.24);
+      hopBetween(dockA, _p0, u, 0.20, out.position);
+      out.leafMorph = smooth(u);
+      out.iodinePulse = seg(u, 0.55, 1.0);
+      out.rotation.set(0, 0.35 * smooth(u), 0, 'YXZ');
+    } else if (k < 0.38) {
+      const u = seg(k, 0.24, 0.38);
+      const su = smooth(u);
+      hopBetween(_p0, _p1, u, 0.16, out.position);
+      out.leafMorph = 1;
+      out.iodinePulse = 1;
+      out.linkActive = true;
+      out.rotation.set(-pitch1 * su, T.MathUtils.lerp(0.35, yaw1, su), 0, 'YXZ');
+    } else if (k < 0.82) {
+      const u = seg(k, 0.38, 0.82);
+      linkSurfacePoint(island, 2, u, out.position);
+      out.position.y += bobFrom;
+      const cornerBlend = smooth(seg(u, EXTERIOR_SPLIT_U - 0.08, EXTERIOR_SPLIT_U + 0.08));
+      out.leafMorph = 1;
+      out.iodinePulse = 1 - u * 0.35;
+      out.linkU = u;
+      out.linkActive = true;
+      out.rotation.set(
+        T.MathUtils.lerp(-pitch1, 0, cornerBlend),
+        T.MathUtils.lerp(yaw1, yaw2, cornerBlend),
+        0,
+        'YXZ',
+      );
+    } else {
+      const u = seg(k, 0.82, 1.0);
+      hopBetween(_p2, dockB, u, 0.20, out.position);
+      out.leafMorph = 1 - smooth(u);
+      out.iodinePulse = (1 - smooth(u)) * 0.65;
+      out.linkU = 1;
+      out.rotation.set(0, yaw2 * (1 - smooth(u)), 0, 'YXZ');
+    }
+    return out;
+  }
+
+  if (kind === 'helix_conduit') {
+    // Biology 3 -> 4: Counter rises into L3 microscope eyepiece, shrinks into bio-spore & spirals up DNA double-helix!
+    apparatusPoint(3, 0.04, 1.32, 0, _p0); _p0.y += bobFrom;
+    apparatusPoint(4, 0, 1.36, 0, _p1); _p1.y += bobTo;
+    out.trailColor = 0x34d399;
+
+    if (k < 0.24) {
+      const u = seg(k, 0, 0.24);
+      setCenteredPos(_hop, _p0, seat);
+      hopBetween(dockA, _hop, u, 0.24, out.position);
+      out.coreScale.setScalar(T.MathUtils.lerp(1, 0.28, smooth(u)));
+      out.photonGlow = smooth(u);
+    } else if (k < 0.82) {
+      const u = seg(k, 0.24, 0.82);
+      linkSurfacePoint(island, 3, u, _hop);
+      _hop.y += bobFrom;
+      // Subtle helical spiral dance inside the twin DNA strands
+      const twist = u * Math.PI * 4.5;
+      const env = Math.sin(u * Math.PI) * 0.075;
+      _hop.x += Math.cos(twist) * env;
+      _hop.y += Math.sin(twist) * env;
+      setCenteredPos(out.position, _hop, seat);
+      out.coreScale.setScalar(0.28 + 0.05 * Math.sin(u * Math.PI * 6));
+      out.photonGlow = 1;
+      out.linkU = u;
+      out.linkActive = true;
+      out.showTrail = true;
+      out.rotation.y = twist;
+    } else {
+      const u = seg(k, 0.82, 1.0);
+      setCenteredPos(_hop, _p1, seat);
+      hopBetween(_hop, dockB, u, 0.24, out.position);
+      out.coreScale.setScalar(T.MathUtils.lerp(0.28, 1.0, smooth(u)));
+      out.photonGlow = 1 - smooth(u);
+      out.linkU = 1;
+    }
+    return out;
+  }
+
+  // ==================== CHEMISTRY (CRYSTAL LIFT) ====================
+  if (kind === 'gas_tube') {
+    // Chemistry 0 -> 1: Counter dives into L0 acid funnel, shrinks into fizzing CO2 bubble, zips through glass tube into L1's overhead collector hood!
+    apparatusPoint(0, -0.61, 1.62, -0.024, _p0); _p0.y += bobFrom;
+    apparatusPoint(0, -0.61, 0.72, -0.024, _p1); _p1.y += bobFrom;
+    apparatusPoint(0, -0.61, 1.30, -0.024, _p2); _p2.y += bobFrom;
+    apparatusPoint(1, -0.745, 1.26, -0.08, _p3); _p3.y += bobTo;
+    out.trailColor = 0xf472b6;
+
+    if (k < 0.20) {
+      const u = seg(k, 0, 0.20);
+      setCenteredPos(_hop, _p0, seat);
+      hopBetween(dockA, _hop, u, 0.26, out.position);
+      out.coreScale.setScalar(T.MathUtils.lerp(1, 0.56, smooth(u)));
+    } else if (k < 0.36) {
+      const u = seg(k, 0.20, 0.36);
+      if (u < 0.5) _hop.lerpVectors(_p0, _p1, u * 2);
+      else _hop.lerpVectors(_p1, _p2, (u - 0.5) * 2);
+      setCenteredPos(out.position, _hop, seat);
+      out.coreScale.setScalar(T.MathUtils.lerp(0.56, 0.28, smooth(u)));
+      out.gasBubble = smooth(u);
+      out.rotation.y = u * Math.PI * 2;
+    } else if (k < 0.82) {
+      const u = seg(k, 0.36, 0.82);
+      linkSurfacePoint(island, 0, u, _hop);
+      _hop.y += bobFrom;
+      setCenteredPos(out.position, _hop, seat);
+      out.coreScale.setScalar(0.28);
+      out.gasBubble = 1;
+      out.linkU = u;
+      out.linkActive = true;
+      out.rotation.y = u * Math.PI * 3;
+    } else {
+      const u = seg(k, 0.82, 1.0);
+      setCenteredPos(_hop, _p3, seat);
+      hopBetween(_hop, dockB, u, 0.22, out.position);
+      out.coreScale.setScalar(T.MathUtils.lerp(0.28, 1.0, smooth(u)));
+      out.gasBubble = 1 - smooth(u);
+      out.linkU = 1;
+    }
+    return out;
+  }
+
+  if (kind === 'siphon_tube') {
+    // Chemistry 1 -> 2: Counter hops to L1 open balance flask, rises as escaping CO2 into overhead collector hood, whooshes through glass siphon!
+    apparatusPoint(1, -0.745, 0.72, -0.08, _p0); _p0.y += bobFrom;
+    apparatusPoint(1, -0.745, 1.28, -0.08, _p1); _p1.y += bobFrom;
+    apparatusPoint(2, -0.24, 1.25, 0, _p2); _p2.y += bobTo;
+    out.trailColor = 0x4deeea;
+
+    if (k < 0.24) {
+      const u = seg(k, 0, 0.24);
+      setCenteredPos(_hop, _p0, seat);
+      if (u < 0.65) {
+        hopBetween(dockA, _hop, u / 0.65, 0.20, out.position);
+        out.coreScale.setScalar(T.MathUtils.lerp(1, 0.42, smooth(u / 0.65)));
+      } else {
+        const ru = (u - 0.65) / 0.35;
+        _hop.lerpVectors(_p0, _p1, smooth(ru));
+        setCenteredPos(out.position, _hop, seat);
+        out.coreScale.setScalar(T.MathUtils.lerp(0.42, 0.28, ru));
+      }
+      out.gasBubble = smooth(u);
+    } else if (k < 0.80) {
+      const u = seg(k, 0.24, 0.80);
+      linkSurfacePoint(island, 1, u, _hop);
+      _hop.y += bobFrom;
+      setCenteredPos(out.position, _hop, seat);
+      out.coreScale.setScalar(0.28);
+      out.gasBubble = 1;
+      out.linkU = u;
+      out.linkActive = true;
+      out.rotation.y = u * Math.PI * 3;
+    } else {
+      const u = seg(k, 0.80, 1.0);
+      setCenteredPos(_hop, _p2, seat);
+      hopBetween(_hop, dockB, u, 0.24, out.position);
+      out.coreScale.setScalar(T.MathUtils.lerp(0.28, 1.0, smooth(u)));
+      out.gasBubble = 1 - smooth(u);
+      out.linkU = 1;
+    }
+    return out;
+  }
+
+  if (kind === 'fizz_manifold') {
+    // Chemistry 2 -> 3: Counter drops into L2 fizzing conical flask, bursts into CO2 fizz bubble, rockets through glass manifold!
+    apparatusPoint(2, -0.24, 1.25, 0, _p0); _p0.y += bobFrom;
+    apparatusPoint(2, -0.24, 0.62, 0, _p1); _p1.y += bobFrom;
+    apparatusPoint(3, -0.48, 1.30, -0.024, _p2); _p2.y += bobTo;
+    out.trailColor = 0xc084fc;
+
+    if (k < 0.22) {
+      const u = seg(k, 0, 0.22);
+      setCenteredPos(_hop, _p0, seat);
+      hopBetween(dockA, _hop, u, 0.26, out.position);
+      out.coreScale.setScalar(T.MathUtils.lerp(1, 0.44, smooth(u)));
+    } else if (k < 0.34) {
+      const u = seg(k, 0.22, 0.34);
+      if (u < 0.5) _hop.lerpVectors(_p0, _p1, u * 2);
+      else _hop.lerpVectors(_p1, _p0, (u - 0.5) * 2);
+      setCenteredPos(out.position, _hop, seat);
+      out.coreScale.setScalar(T.MathUtils.lerp(0.44, 0.28, u));
+      out.gasBubble = smooth(u);
+      out.rotation.y = u * Math.PI * 2;
+    } else if (k < 0.82) {
+      const u = seg(k, 0.34, 0.82);
+      linkSurfacePoint(island, 2, u, _hop);
+      _hop.y += bobFrom;
+      setCenteredPos(out.position, _hop, seat);
+      out.coreScale.setScalar(0.28);
+      out.gasBubble = 1;
+      out.linkU = u;
+      out.linkActive = true;
+      out.rotation.y = u * Math.PI * 3;
+    } else {
+      const u = seg(k, 0.82, 1.0);
+      setCenteredPos(_hop, _p2, seat);
+      hopBetween(_hop, dockB, u, 0.24, out.position);
+      out.coreScale.setScalar(T.MathUtils.lerp(0.28, 1.0, smooth(u)));
+      out.gasBubble = 1 - smooth(u);
+      out.linkU = 1;
+    }
+    return out;
+  }
+
+  if (kind === 'pneumatic_lift') {
+    // Chemistry 3 -> 4: Counter steps upright onto frosted-glass CO2 pneumatic lift carriage & rides gas thrust to Summit!
+    linkSurfacePoint(island, 3, 0, _p0); _p0.y += bobFrom;
+    linkSurfacePoint(island, 3, 1, _p1); _p1.y += bobTo;
+
+    if (k < 0.22) {
+      const u = seg(k, 0, 0.22);
+      hopBetween(dockA, _p0, u, 0.16, out.position);
+      out.linkU = 0;
+      out.linkActive = true;
+    } else if (k < 0.80) {
+      const u = seg(k, 0.22, 0.80);
+      linkSurfacePoint(island, 3, smooth(u), out.position);
+      out.position.y += bobFrom;
+      out.linkU = smooth(u);
+      out.linkActive = true;
+    } else {
+      const u = seg(k, 0.80, 1.0);
+      hopBetween(_p1, dockB, u, 0.16, out.position);
+      out.linkU = 1;
+      out.linkActive = true;
+    }
+    return out;
+  }
+
+  // ==================== PHYSICS (SKY LAUNCHER) ====================
+  if (kind === 'rail_launch') {
+    // Physics 0 -> 1: Counter loads into L0 spring rail, compresses, fires out brass muzzle in ballistic parabola to L1!
+    apparatusPoint(0, -0.35, 0.77, 0, _p0); _p0.y += bobFrom;
+    apparatusPoint(0, 1.02, 0.77, 0, _p1); _p1.y += bobFrom;
+    out.trailColor = teamCol;
+
+    if (k < 0.22) {
+      const u = seg(k, 0, 0.22);
+      setCenteredPos(_hop, _p0, seat);
+      hopBetween(dockA, _hop, u, 0.22, out.position);
+      // Compress slightly as spring loads behind counter
+      const squeeze = seg(u, 0.65, 1.0);
+      out.coreScale.set(1 - squeeze * 0.22, 1 + squeeze * 0.14, 1);
+    } else if (k < 0.38) {
+      const u = seg(k, 0.22, 0.38);
+      _hop.lerpVectors(_p0, _p1, u * u);
+      setCenteredPos(out.position, _hop, seat);
+      out.coreScale.set(1.22, 0.84, 0.90);
+      out.showTrail = true;
+    } else if (k < 0.88) {
+      const u = seg(k, 0.38, 0.88);
+      setCenteredPos(_hop, _p1, seat);
+      out.position.lerpVectors(_hop, dockB, u);
+      out.position.y += Math.sin(u * Math.PI) * 1.48;
+      out.position.z += Math.sin(u * Math.PI) * 0.34;
+      out.rotation.y = u * Math.PI * 2;
+      out.showTrail = true;
+    } else {
+      // Tactile landing squash-and-recover flush on L1 dock
+      const u = seg(k, 0.88, 1.0);
+      out.position.copy(dockB);
+      const squash = Math.sin(u * Math.PI) * 0.18;
+      out.coreScale.set(1 + squash, 1 - squash * 1.2, 1 + squash);
+    }
+    return out;
+  }
+
+  if (kind === 'gate_flight') {
+    // Physics 1 -> 2: Counter fires from L1 rail straight through the open circular Flight Gate hoop into L2 bungee net!
+    apparatusPoint(1, -0.78, 0.77, 0, _p0); _p0.y += bobFrom;
+    apparatusPoint(1, 0.72, 1.00, 0.04, _p1); _p1.y += bobFrom;
+    apparatusPoint(2, 0, 0.66, 0, _p2); _p2.y += bobTo;
+    out.trailColor = teamCol;
+
+    if (k < 0.20) {
+      const u = seg(k, 0, 0.20);
+      setCenteredPos(_hop, _p0, seat);
+      hopBetween(dockA, _hop, u, 0.20, out.position);
+      out.coreScale.setScalar(T.MathUtils.lerp(1, 0.56, smooth(u)));
+    } else if (k < 0.42) {
+      // Zip cleanly through the open glowing cyan Flight Gate ring (inner radius 0.1325) with zero clipping!
+      const u = seg(k, 0.20, 0.42);
+      _hop.lerpVectors(_p0, _p1, u);
+      setCenteredPos(out.position, _hop, seat);
+      const passScale = T.MathUtils.lerp(0.56, 0.44, smooth(u));
+      out.coreScale.set(passScale * 1.02, passScale * 0.96, passScale);
+      out.showTrail = true;
+    } else if (k < 0.84) {
+      // Parabolic open-space flight expanding cleanly back to full scale into L2's elastic bungee cradle!
+      const u = seg(k, 0.42, 0.84);
+      _hop.lerpVectors(_p1, _p2, u);
+      _hop.y += Math.sin(u * Math.PI) * 1.15;
+      _hop.z += Math.sin(u * Math.PI) * 0.26;
+      setCenteredPos(out.position, _hop, seat);
+      out.coreScale.setScalar(T.MathUtils.lerp(0.44, 1.0, smooth(u)));
+      out.rotation.y = u * Math.PI * 2;
+      out.showTrail = true;
+    } else {
+      const u = seg(k, 0.84, 1.0);
+      setCenteredPos(_hop, _p2, seat);
+      hopBetween(_hop, dockB, u, 0.24, out.position);
+    }
+    return out;
+  }
+
+  if (kind === 'bungee_cable') {
+    // Physics 2 -> 3: Counter loads into L2 bungee net, stretches cord taut, slingshots high above L3's edge in an elastic rebound!
+    apparatusPoint(2, 0, 0.66, 0, _p0); _p0.y += bobFrom;
+    linkSurfacePoint(island, 2, 1, _p1); _p1.y += bobTo;
+    bungeeAnchorPoint(2, _p2); _p2.y += bobTo;
+    const { side, pitch, frontYaw } = linkFrame(2);
+
+    if (k < 0.20) {
+      const u = seg(k, 0, 0.20);
+      setCenteredPos(_hop, _p0, seat);
+      hopBetween(dockA, _hop, u, 0.18, out.position);
+      // Dip downward stretching elastic bungee cord at end of phase
+      const dip = seg(u, 0.55, 1.0);
+      out.position.y -= dip * 0.18;
+      out.coreScale.set(1 + dip * 0.12, 1 - dip * 0.16, 1 + dip * 0.12);
+      out.rotation.y = frontYaw * smooth(u);
+    } else if (k < 0.84) {
+      const u = seg(k, 0.20, 0.84);
+      setCenteredPos(_hop, _p0, seat);
+      _hop.y -= 0.18;
+      out.position.lerpVectors(_hop, _p1, smooth(u));
+      out.position.y += Math.sin(u * Math.PI) * (0.72 + 0.14 * Math.cos(u * Math.PI * 3));
+      out.rotation.y = frontYaw;
+      out.rotation.z = side * pitch * 0.36 * Math.cos(u * Math.PI * 2);
+      out.linkU = u;
+      out.linkActive = true;
+    } else {
+      const u = seg(k, 0.84, 1.0);
+      hopBetween(_p1, dockB, u, 0.16, out.position);
+      out.rotation.y = frontYaw * (1 - smooth(u));
+      out.linkU = 1;
+    }
+
+    if (k >= 0.14 && k <= 0.90) {
+      out.hasTether = true;
+      out.tetherFrom.copy(_p2);
+      out.tetherTo.copy(out.position);
+      out.tetherTo.y += seat ? 0.36 : 0.38;
+    }
+    return out;
+  }
+
+  // Physics 3 -> 4 (winch_cable): Counter boards suspended full-headroom aerial winch cradle & hoists smoothly to Summit!
+  linkSurfacePoint(island, 3, 0, _p0); _p0.y += bobFrom;
+  linkSurfacePoint(island, 3, 1, _p1); _p1.y += bobTo;
+  winchPulleyPoint(3, _p2); _p2.y += bobTo;
+
+  if (k < 0.20) {
+    const u = seg(k, 0, 0.20);
+    hopBetween(dockA, _p0, u, 0.16, out.position);
+    out.linkU = 0;
+    out.linkActive = true;
+  } else if (k < 0.82) {
+    const u = seg(k, 0.20, 0.82);
+    const su = smooth(u);
+    linkSurfacePoint(island, 3, su, out.position);
+    out.position.y += bobFrom;
+    out.rotation.z = Math.sin(u * Math.PI * 3) * 0.04 * (1 - u);
+    out.linkU = su;
+    out.linkActive = true;
+  } else {
+    const u = seg(k, 0.82, 1.0);
+    hopBetween(_p1, dockB, u, 0.18, out.position);
+    out.linkU = 1;
+    out.linkActive = true;
+  }
+  if (k >= 0.20 && k <= 0.82) {
+    out.hasTether = true;
+    out.tetherFrom.copy(_p2);
+    out.tetherTo.copy(out.position);
+    // Attach cleanly to the aerial winch cradle's overhead brass hook (0.48 above floor, always strictly below Summit pulley)
+    out.tetherTo.y += 0.48;
+  }
+  return out;
 }
 
 export function createCounterOverlays(seat: Seat, useClearcoat: boolean) {
@@ -178,8 +1032,8 @@ export function createCounterOverlays(seat: Seat, useClearcoat: boolean) {
       ? new T.MeshPhysicalMaterial({ color: 0x5eead4, roughness: 0.1, clearcoat: 1, transparent: true, opacity: 0.32, depthWrite: false })
       : new T.MeshStandardMaterial({ color: 0x5eead4, roughness: 0.15, transparent: true, opacity: 0.32, depthWrite: false }),
   );
-  bubble.scale.set(1, seat ? 0.88 : 0.72, 1);
-  bubble.position.y = seat ? 0.27 : 0.18;
+  bubble.scale.set(1, COUNTER_OVERLAY_Y_SCALE[seat], 1);
+  bubble.position.y = COUNTER_OVERLAY_Y[seat];
 
   const shell = new T.Mesh(
     new T.IcosahedronGeometry(seat ? 0.49 : 0.46, 0),
@@ -187,8 +1041,8 @@ export function createCounterOverlays(seat: Seat, useClearcoat: boolean) {
       ? new T.MeshPhysicalMaterial({ color: 0xc4f7ff, roughness: 0.18, clearcoat: 1, transparent: true, opacity: 0.68, flatShading: true, depthWrite: false })
       : new T.MeshStandardMaterial({ color: 0xc4f7ff, roughness: 0.22, transparent: true, opacity: 0.68, flatShading: true, depthWrite: false }),
   );
-  shell.scale.set(1, seat ? 0.87 : 0.72, 1);
-  shell.position.y = seat ? 0.27 : 0.18;
+  shell.scale.set(1, COUNTER_OVERLAY_Y_SCALE[seat] - 0.01, 1);
+  shell.position.y = COUNTER_OVERLAY_Y[seat];
   return { bubble, shell };
 }
 
@@ -212,6 +1066,44 @@ function counter(seat: Seat, footShadowTex: T.Texture, useClearcoat: boolean) {
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.016;
   const { bubble, shell } = createCounterOverlays(seat, useClearcoat);
+  const { leaf, iodine } = createCounterLeaf(seat, useClearcoat);
+
+  // Luminous photon halo wrapping the shrunken counter along Optics light beams & Biology DNA helix
+  const photonOrb = new T.Group();
+  photonOrb.position.y = COUNTER_CORE_Y[seat];
+  const photonCore = new T.Mesh(
+    new T.SphereGeometry(0.145, 14, 10),
+    new T.MeshBasicMaterial({
+      color: seat === 0 ? 0xfff3a0 : 0xffa69e, transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false,
+    }),
+  );
+  const photonHalo = new T.Mesh(
+    new T.TorusGeometry(0.18, 0.016, 8, 28),
+    new T.MeshBasicMaterial({ color: seat === 0 ? 0xfef08a : 0xff7b6b, toneMapped: false }),
+  );
+  photonOrb.add(photonCore, photonHalo);
+  photonOrb.visible = false;
+
+  // Translucent iridescent CO2 gas-bubble capsule wrapping the shrunken counter inside Chemistry glass tubes
+  const gasCapsule = new T.Group();
+  gasCapsule.position.y = COUNTER_CORE_Y[seat];
+  const gasBubbleMesh = new T.Mesh(
+    new T.SphereGeometry(0.175, 16, 12),
+    useClearcoat
+      ? new T.MeshPhysicalMaterial({ color: 0xbef7ff, roughness: 0.08, clearcoat: 1, transparent: true, opacity: 0.46, depthWrite: false })
+      : new T.MeshStandardMaterial({ color: 0xbef7ff, roughness: 0.14, transparent: true, opacity: 0.48, depthWrite: false }),
+  );
+  gasCapsule.add(gasBubbleMesh);
+  const microGeo = new T.SphereGeometry(0.036, 8, 6);
+  const microMat = new T.MeshBasicMaterial({ color: 0xe6fbff, toneMapped: false });
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const micro = new T.Mesh(microGeo, microMat);
+    micro.position.set(Math.cos(a) * 0.16, (i - 1) * 0.07, Math.sin(a) * 0.16);
+    gasCapsule.add(micro);
+  }
+  gasCapsule.visible = false;
+
   const fire = new T.Group();
   const spark = new T.OctahedronGeometry(1);
   const hot = new T.MeshBasicMaterial({ color: 0xff681f, toneMapped: false });
@@ -222,8 +1114,8 @@ function counter(seat: Seat, footShadowTex: T.Texture, useClearcoat: boolean) {
     flame.rotation.z = (i - 3) * -0.11;
     fire.add(flame);
   }
-  root.add(foot, ring, bubble, shell, fire);
-  return { root, core, foot, ring, bubble, shell, fire };
+  root.add(foot, ring, bubble, shell, leaf, photonOrb, gasCapsule, fire);
+  return { root, core, foot, ring, bubble, shell, leaf, iodine, photonOrb, gasCapsule, fire };
 }
 
 // Pre-warmed, zero-allocation Summit victory celebration mounted cleanly above the trophy chalice rim.
@@ -604,9 +1496,11 @@ export function mountBoard(canvas: HTMLCanvasElement, island: Island, read: () =
   landingRing.visible = false;
   scene.add(landingRing);
 
-  const matrix = new T.Matrix4(), a = vec(), b = vec(), point = vec(), offset = vec(), bridgePt = vec();
+  const matrix = new T.Matrix4(), a = vec(), b = vec(), point = vec(), offset = vec(), missEnd = vec();
   const trailDummy = new T.Object3D();
   const trailHistory = Array.from({ length: trailCount }, () => vec());
+  const activePose = createTransitionPose();
+  const trailPose = createTransitionPose();
   const ray = new T.Raycaster();
   let drag: { x: number; y: number; yaw: number; pitch: number; adjust: boolean; id: number; moved: boolean; choice?: number } | null = null;
   let userYaw = 0, userPitch = 0, dirty = true;
@@ -679,14 +1573,20 @@ export function mountBoard(canvas: HTMLCanvasElement, island: Island, read: () =
       trail.setMatrixAt(i, trailDummy.matrix);
     }
     trail.instanceMatrix.needsUpdate = true;
-    players.forEach(p => { p.bubble.visible = p.shell.visible = p.fire.visible = true; });
+    players.forEach(p => {
+      p.bubble.visible = p.shell.visible = p.fire.visible = true;
+      p.leaf.visible = p.iodine.visible = p.photonOrb.visible = p.gasCapsule.visible = true;
+    });
     try { renderer.compile(scene, camera); } catch { /* restricted drivers */ }
     space.setPrewarm(false);
     celebration.root.visible = false;
     tether.visible = false;
     trail.visible = false;
     landingRing.visible = false;
-    players.forEach(p => { p.bubble.visible = p.shell.visible = p.fire.visible = false; });
+    players.forEach(p => {
+      p.bubble.visible = p.shell.visible = p.fire.visible = false;
+      p.leaf.visible = p.iodine.visible = p.photonOrb.visible = p.gasCapsule.visible = false;
+    });
   };
 
   let contextLost = false;
@@ -805,7 +1705,7 @@ export function mountBoard(canvas: HTMLCanvasElement, island: Island, read: () =
           missRange = 0;
         }
         if (shot && shot.correct && state.board[shot.actor] !== shot.from[shot.actor]) {
-          landingPulseStart = now + (reduced ? 0 : 920);
+          landingPulseStart = now + (reduced ? 0 : TRANSITION_DURATION_MS - 180);
           landingPulseSeat = shot.actor;
           landingPulseTier = state.board[shot.actor];
         }
@@ -815,7 +1715,7 @@ export function mountBoard(canvas: HTMLCanvasElement, island: Island, read: () =
     const dt = Math.min(0.08, (now - lastUpdate) * 0.001);
     lastUpdate = now;
     const t = reduced ? 0 : now * 0.001;
-    const progress = reduced ? 1 : clamp((now - animationStart) / 1080);
+    const progress = reduced ? 1 : clamp((now - animationStart) / TRANSITION_DURATION_MS);
     const last = state.last;
     const transition = !!last && progress < 1;
     const active = showResult && last ? last.actor : state.turn;
@@ -830,23 +1730,20 @@ export function mountBoard(canvas: HTMLCanvasElement, island: Island, read: () =
     space.update(t, reduced, camera.aspect);
 
     const rigTier = showResult && last ? last.from[last.actor] : state.board[state.turn];
+    const idleMirrorSetting = OPTICS_MIRROR_AIM_RAD / (Math.PI / 2);
     islands.forEach((deck, i) => {
       const basePos = tierPosition(i);
       deck.position.set(basePos.x, basePos.y + clusterBob(t, clusters[i]), basePos.z);
-      updateInstrument(deck, i === rigTier ? setting : 0.45, i === rigTier && last?.correct && showResult ? progress : 0, t);
-    });
-    const activeLinkFrom = transition && last && last.correct && state.board[last.actor] === last.from[last.actor] + 1
-      ? last.from[last.actor] : -1;
-    const activeLinkU = clamp((progress - 0.16) / 0.68);
-    links.forEach((link, i) => {
-      if (link) {
-        const basePos = tierPosition(i);
-        link.position.y = basePos.y + clusterBob(t, clusters[i]);
-        updateCourseLink(link, activeLinkU, i === activeLinkFrom, t);
-      }
+      const idleVal = island === 'optics' && i === 0 ? idleMirrorSetting
+        : island === 'optics' && i === 3 ? OPTICS_L3_ALIGN_VALUE
+        : island === 'physics' && i === 1 ? PHYSICS_L1_GATE_ALIGN_VALUE
+        : 0.45;
+      updateInstrument(deck, i === rigTier ? setting : idleVal, i === rigTier && last?.correct && showResult ? progress : 0, t);
     });
 
-    if (state.winner !== null) {
+    // Trigger Summit victory fireworks cleanly as the winning counter arrives at L4 (not halfway up L3->L4!)
+    const showCelebration = state.winner !== null && (reduced || !transition || progress >= 0.84);
+    if (showCelebration) {
       if (celebratedWinner !== state.winner) {
         celebratedWinner = state.winner;
         celebrationStart = now;
@@ -854,8 +1751,8 @@ export function mountBoard(canvas: HTMLCanvasElement, island: Island, read: () =
       }
       celebration.root.visible = true;
       celebration.update(t, Math.max(0, (now - celebrationStart) * 0.001), reduced);
-    } else if (celebration.root.visible) {
-      celebratedWinner = null;
+    } else if (celebration.root.visible || state.winner === null) {
+      if (state.winner === null) celebratedWinner = null;
       celebration.root.visible = false;
     }
 
@@ -868,17 +1765,27 @@ export function mountBoard(canvas: HTMLCanvasElement, island: Island, read: () =
     tether.visible = false;
     trail.visible = false;
 
-    route.visible = turnTier < SUMMIT && !transition && !showResult;
+    // Show dotted route guide beads only for open-space ballistic launches, bungee slingshot arc,
+    // and boosted +2 Fire leaps — keeping light beams, glass tubes, chevron conveyors & lifts razor-clean!
+    const nextKind = turnTier < SUMMIT ? linkKind(island, turnTier) : null;
+    const selfGuidedLink = nextKind !== null && (
+      isApparatusConduit(nextKind) ||
+      nextKind === 'leaf_conveyor' ||
+      nextKind === 'sun_conveyor' ||
+      nextKind === 'slide_conveyor' ||
+      nextKind === 'pneumatic_lift' ||
+      nextKind === 'winch_cable'
+    );
+    route.visible = turnTier < SUMMIT && !transition && !showResult && (current.boosted || !selfGuidedLink);
     if (route.visible) {
       const followLink = !current.boosted && isPhysicalLink(island, turnTier);
       route.material.color.setHex(current.boosted ? 0xff8134 : 0x5eead4);
       if (followLink) {
         const bob = clusterBob(t, clusters[turnTier]);
-        const isBungee = linkKind(island, turnTier) === 'bungee_cable';
         for (let i = 0; i < route.count; i++) {
           const k = 0.06 + ((i + (t * 1.45) % 1) / route.count) * 0.88;
           linkSurfacePoint(island, turnTier, k, point);
-          point.y += bob + (isBungee ? 0.22 + Math.sin(k * Math.PI) * 0.30 : 0.20);
+          point.y += bob + 0.12;
           route.setMatrixAt(i, matrix.makeTranslation(point.x, point.y, point.z));
         }
       } else {
@@ -895,110 +1802,139 @@ export function mountBoard(canvas: HTMLCanvasElement, island: Island, read: () =
       route.instanceMatrix.needsUpdate = true;
     }
 
-    players.forEach(({ root, core, foot, ring, bubble, shell, fire }, index) => {
+    let syncedLinkTier = -1;
+    let syncedLinkU = 0;
+    let syncedLinkActive = false;
+
+    players.forEach(({ root, core, foot, ring, bubble, shell, leaf, iodine, photonOrb, gasCapsule, fire }, index) => {
       const seat = index as Seat;
       const from = before[seat], to = state.board[seat];
       const moved = transition && from !== to;
       const missed = transition && missRange > 0 && last.actor === seat;
-      const k = moved ? clamp((progress - 0.08) / 0.88) : 1;
+      const k = moved ? clamp((progress - 0.04) / 0.92) : 1;
       const arc = Math.sin(k * Math.PI);
       const dockX = COUNTER_DOCK_X[seat];
       a.copy(islands[from].position); a.x += dockX; a.y += COUNTER_DOCK_OFFSET.y; a.z += COUNTER_DOCK_OFFSET.z;
       b.copy(islands[to].position); b.x += dockX; b.y += COUNTER_DOCK_OFFSET.y; b.z += COUNTER_DOCK_OFFSET.z;
-      const bung = moved && island === 'physics' && from === 2 && to === 3;
-      const physicalClimb = moved && to === from + 1 && isPhysicalLink(island, from) && !bung;
-      let yawTurn = 0, rollTilt = 0;
+      const singleTierClimb = moved && to === from + 1 && from >= 0 && from < SUMMIT;
 
-      if (physicalClimb) {
-        const bob = clusterBob(t, clusters[from]);
-        const kind = linkKind(island, from);
-        const { side, pitch, frontYaw } = linkFrame(from);
-        const stepped = kind !== 'hinged_bridge' && kind !== 'winch_ramp' && kind !== 'helix_bridge';
-        const yawTarget = frontYaw;
-        const tiltTarget = seat === 1 ? 0 : side * pitch * (stepped ? 0.72 : 0.88);
-        const surfaceLift = seat === 1 ? (stepped ? 0.28 : 0.20) : (stepped ? 0.14 : 0.095);
-        if (k < 0.20) {
-          const u = smooth(k / 0.20);
-          linkSurfacePoint(island, from, 0, bridgePt);
-          bridgePt.y += bob + surfaceLift;
-          root.position.lerpVectors(a, bridgePt, u);
-          root.position.y += Math.sin(u * Math.PI) * 0.15;
-          yawTurn = yawTarget * u;
-          rollTilt = tiltTarget * u;
-        } else if (k <= 0.80) {
-          const u = (k - 0.20) / 0.60;
-          linkSurfacePoint(island, from, u, root.position);
-          const extra = kind === 'lift_gantry' ? Math.sin(u * Math.PI) * 0.22 : (stepped ? Math.abs(Math.sin(u * 7 * Math.PI)) * 0.055 : 0);
-          root.position.y += bob + surfaceLift + extra;
-          yawTurn = yawTarget;
-          rollTilt = tiltTarget;
-        } else {
-          const u = smooth((k - 0.80) / 0.20);
-          linkSurfacePoint(island, from, 1, bridgePt);
-          bridgePt.y += bob + surfaceLift;
-          root.position.lerpVectors(bridgePt, b, u);
-          root.position.y += Math.sin(u * Math.PI) * 0.15;
-          yawTurn = yawTarget * (1 - u);
-          rollTilt = tiltTarget * (1 - u);
+      // Reset morph & scale defaults every frame so rest state is always crisp and exact
+      core.visible = true;
+      core.position.y = COUNTER_CORE_Y[seat];
+      core.scale.set(1, 1, 1);
+      core.rotation.set(0, 0, 0, 'YXZ');
+      leaf.visible = false;
+      iodine.visible = false;
+      photonOrb.visible = false;
+      gasCapsule.visible = false;
+      let overlayScale = 1;
+      let overlayYScale: number = COUNTER_OVERLAY_Y_SCALE[seat];
+      let overlayCenterY: number = COUNTER_OVERLAY_Y[seat];
+
+      if (singleTierClimb) {
+        const bobFrom = clusterBob(t, clusters[from]);
+        const bobTo = clusterBob(t, clusters[to]);
+        evaluateCounterTransition(island, from, seat, k, a, b, bobFrom, bobTo, activePose);
+        root.position.copy(activePose.position);
+
+        if (activePose.linkActive && isPhysicalLink(island, from)) {
+          syncedLinkTier = from;
+          syncedLinkU = activePose.linkU;
+          syncedLinkActive = true;
         }
-      } else if (bung) {
-        const bob = clusterBob(t, clusters[from]);
-        const { side, pitch, frontYaw } = linkFrame(from);
-        const yawTarget = frontYaw;
-        const baseLift = seat === 1 ? 0.18 : 0.155;
-        if (k < 0.16) {
-          const u = smooth(k / 0.16);
-          linkSurfacePoint(island, from, 0, bridgePt);
-          bridgePt.y += bob + baseLift;
-          root.position.lerpVectors(a, bridgePt, u);
-          root.position.y += Math.sin(u * Math.PI) * 0.14;
-          yawTurn = yawTarget * u;
-          rollTilt = seat === 1 ? 0 : side * pitch * 0.42 * u;
-        } else if (k <= 0.84) {
-          const u = (k - 0.16) / 0.68;
-          linkSurfacePoint(island, from, u, root.position);
-          const bounce = baseLift + Math.sin(u * Math.PI) * (0.40 + 0.18 * Math.cos(u * Math.PI * 3));
-          root.position.y += bob + bounce;
-          yawTurn = yawTarget;
-          rollTilt = seat === 1 ? side * 0.12 * Math.cos(u * Math.PI * 2) : side * pitch * 0.42 * Math.cos(u * Math.PI * 2);
+
+        // Apply Biology leaf deformation morph (upright hollow counter tilts smoothly flat into the sculpted leaf plane)
+        if (activePose.leafMorph > 0.001) {
+          const m = activePose.leafMorph;
+          const sm = smooth(m);
+          const coreFade = Math.max(0.01, 1 - seg(m, 0.52, 0.84));
+          core.position.y = T.MathUtils.lerp(COUNTER_CORE_Y[seat], 0.056, sm);
+          core.scale.set(
+            T.MathUtils.lerp(1, 0.84, sm) * coreFade,
+            T.MathUtils.lerp(1, 1.06, sm) * coreFade,
+            T.MathUtils.lerp(1, 0.26, sm) * coreFade,
+          );
+          _morphQuat.setFromEuler(activePose.rotation);
+          _tiltQuat.setFromAxisAngle(RIGHT, sm * (Math.PI / 2));
+          core.quaternion.copy(_morphQuat).multiply(_tiltQuat);
+          core.visible = m < 0.84;
+          leaf.visible = m > 0.10;
+          leaf.scale.setScalar(T.MathUtils.lerp(0.28, 1.0, sm));
+          leaf.rotation.copy(activePose.rotation);
+          iodine.visible = activePose.iodinePulse > 0.05;
+          overlayScale = T.MathUtils.lerp(1, 0.44, m);
+          overlayYScale = T.MathUtils.lerp(COUNTER_OVERLAY_Y_SCALE[seat], 0.38, m);
+          overlayCenterY = T.MathUtils.lerp(COUNTER_OVERLAY_Y[seat], 0.075, m);
         } else {
-          const u = smooth((k - 0.84) / 0.16);
-          linkSurfacePoint(island, from, 1, bridgePt);
-          bridgePt.y += bob + baseLift;
-          root.position.lerpVectors(bridgePt, b, u);
-          root.position.y += Math.sin(u * Math.PI) * 0.14;
-          yawTurn = yawTarget * (1 - u);
-          rollTilt = 0;
+          core.scale.copy(activePose.coreScale);
+          core.rotation.copy(activePose.rotation);
+          overlayScale = Math.max(0.28, Math.min(1, activePose.coreScale.x));
+          overlayCenterY = T.MathUtils.lerp(COUNTER_CORE_Y[seat], COUNTER_OVERLAY_Y[seat], overlayScale);
         }
-        if (k >= 0.10 && k <= 0.92) {
-          bungeeAnchorPoint(from, point);
-          point.y += bob;
-          bridgePt.copy(root.position);
-          bridgePt.y += seat ? 0.30 : 0.18;
-          offset.subVectors(point, bridgePt);
-          tether.position.lerpVectors(point, bridgePt, 0.5);
-          tether.scale.y = offset.length();
-          tether.quaternion.setFromUnitVectors(UP, offset.normalize());
-          tether.visible = true;
+
+        // Apply Optics light-packet / Biology helix luminous halo
+        if (activePose.photonGlow > 0.02) {
+          photonOrb.visible = true;
+          photonOrb.scale.setScalar(0.45 + 0.75 * activePose.photonGlow);
+          photonOrb.rotation.set(t * 4.5, t * 6.2, t * 3.1);
+        }
+
+        // Apply Chemistry CO2 fizzing gas-bubble capsule
+        if (activePose.gasBubble > 0.02) {
+          gasCapsule.visible = true;
+          gasCapsule.scale.setScalar(0.42 + 0.68 * activePose.gasBubble);
+          gasCapsule.rotation.set(t * 2.2, t * 5.0, t * 1.8);
+        }
+
+        // Apply Physics bungee / winch tether
+        if (activePose.hasTether) {
+          offset.subVectors(activePose.tetherFrom, activePose.tetherTo);
+          if (offset.lengthSq() > 1e-6) {
+            tether.position.lerpVectors(activePose.tetherFrom, activePose.tetherTo, 0.5);
+            tether.scale.y = offset.length();
+            tether.quaternion.setFromUnitVectors(UP, offset.normalize());
+            tether.visible = true;
+          }
+        }
+
+        // Trace the exact apparatus trajectory (light rays, helix, launch arc) with glowing trail beads!
+        if (activePose.showTrail && !reduced) {
+          trail.visible = true;
+          trailMat.color.setHex(activePose.trailColor);
+          const minDim = Math.min(activePose.coreScale.x, activePose.coreScale.y);
+          const beadScaleBase = minDim < 0.5 ? 0.58 : 1.0;
+          for (let j = 0; j < trailCount; j++) {
+            const tk = clamp(k - j * 0.022);
+            evaluateCounterTransition(island, from, seat, tk, a, b, bobFrom, bobTo, trailPose);
+            trailHistory[j].copy(trailPose.position);
+            trailHistory[j].y += COUNTER_CORE_Y[seat];
+            const sc = Math.max(0.01, (1 - j / trailCount) * beadScaleBase * (0.45 + 0.65 * Math.sin(k * Math.PI)));
+            trailDummy.position.copy(trailHistory[j]);
+            trailDummy.scale.setScalar(sc);
+            trailDummy.updateMatrix();
+            trail.setMatrixAt(j, trailDummy.matrix);
+          }
+          trail.instanceMatrix.needsUpdate = true;
         }
       } else {
+        // Multi-tier Fire leap (+2), Gust blowback (-1), projectile miss, or incorrect wobble
         root.position.lerpVectors(a, b, smooth(k));
         if (moved) {
           const gust = to < from;
-          const projectile = to === from + 1 && !isPhysicalLink(island, from);
-          root.position.y += arc * (gust ? 0.85 : projectile ? 1.85 : 1.62);
-          root.position.z += arc * (projectile ? 0.45 : 0.38);
+          root.position.y += arc * (gust ? 0.85 : 1.68);
+          root.position.z += arc * 0.38;
+          core.rotation.y = k * Math.PI * 2;
+          core.rotation.z = gust ? k * Math.PI * 2 : 0;
 
-          // Vivid glowing thruster/plasma trail during projectile launch or boosted leap
           if (!reduced) {
             trail.visible = true;
-            trailMat.color.setHex(seat === 0 ? 0xfde047 : 0xff7b6b);
+            trailMat.color.setHex(gust ? 0x7dd3fc : seat === 0 ? 0xfde047 : 0xff7b6b);
             for (let j = 0; j < trailCount; j++) {
-              const tk = clamp(k - j * 0.042);
+              const tk = clamp(k - j * 0.036);
               const tArc = Math.sin(tk * Math.PI);
               trailHistory[j].lerpVectors(a, b, smooth(tk));
-              trailHistory[j].y += 0.18 + tArc * (gust ? 0.85 : projectile ? 1.85 : 1.62);
-              trailHistory[j].z += tArc * (projectile ? 0.45 : 0.38);
+              trailHistory[j].y += 0.18 + tArc * (gust ? 0.85 : 1.68);
+              trailHistory[j].z += tArc * 0.38;
               const sc = Math.max(0.01, (1 - j / trailCount) * (0.45 + 0.9 * Math.sin(k * Math.PI)));
               trailDummy.position.copy(trailHistory[j]);
               trailDummy.scale.setScalar(sc);
@@ -1008,32 +1944,69 @@ export function mountBoard(canvas: HTMLCanvasElement, island: Island, read: () =
             trail.instanceMatrix.needsUpdate = true;
           }
         } else if (missed) {
-          const flight = clamp(progress / 0.7), rewind = 1 - smooth(clamp((progress - 0.7) / 0.3));
+          // Missed Physics ballistic launch loads into rail muzzle, fires short/long according to missRange, then rewinds cleanly!
+          const bobFrom = clusterBob(t, clusters[from]);
+          apparatusPoint(from, from === 0 ? 1.02 : 0.36, 0.77, 0, point);
+          point.y += bobFrom - COUNTER_CORE_Y[seat];
           const targetIdx = Math.min(SUMMIT, from + 1);
-          offset.subVectors(islands[targetIdx].position, islands[from].position);
-          root.position.addScaledVector(offset, flight * missRange * rewind);
-          root.position.y += rewind * (5.8 * flight * (1 - flight) - flight * 0.65);
-          root.position.z += rewind * flight * 0.55;
+          offset.subVectors(islands[targetIdx].position, point);
+          if (progress < 0.16) {
+            hopBetween(a, point, seg(progress, 0, 0.16), 0.16, root.position);
+          } else if (progress < 0.74) {
+            const flight = seg(progress, 0.16, 0.74);
+            root.position.copy(point).addScaledVector(offset, flight * missRange);
+            root.position.y += 1.45 * Math.sin(flight * Math.PI) - flight * flight * 0.55;
+            root.position.z += Math.sin(flight * Math.PI) * 0.32;
+            core.rotation.y = flight * Math.PI * 2;
+          } else {
+            const rw = seg(progress, 0.74, 1.0);
+            missEnd.copy(point).addScaledVector(offset, missRange);
+            missEnd.y -= 0.55;
+            hopBetween(missEnd, a, rw, 0.28, root.position);
+            core.rotation.y = (1 - rw) * Math.PI * 2;
+          }
         } else if (transition && !last.correct && seat === last.actor) {
           root.position.x += Math.sin(progress * Math.PI * 6) * 0.09 * (1 - progress);
         }
       }
 
-      core.rotation.y = (physicalClimb || bung) ? yawTurn : moved ? k * Math.PI * 2 : 0;
-      core.rotation.z = (physicalClimb || bung) ? rollTilt : (moved && from > to ? k * Math.PI * 2 : 0);
       foot.visible = !moved && !missed;
       ring.visible = foot.visible && active === seat;
       const ringScale = 1 + 0.065 * Math.sin(t * 4);
       ring.scale.set(ringScale, ringScale, 1);
       bubble.visible = state.shield[seat] || !!(transition && last.blocked && seat === rival(last.actor) && progress < 0.75);
+      bubble.position.y = overlayCenterY;
+      bubble.scale.set(overlayScale, overlayYScale * overlayScale, overlayScale);
       shell.visible = state.frozen[seat];
+      shell.position.y = overlayCenterY;
+      shell.scale.set(overlayScale, overlayYScale * overlayScale, overlayScale);
       fire.visible = state.burning[seat] && !shell.visible;
+      fire.position.y = overlayCenterY - COUNTER_OVERLAY_Y[seat];
+      fire.scale.setScalar(overlayScale);
       if (fire.visible) {
         fire.children.forEach((flame, i) => {
           const h = 0.26 - 0.045 * Math.abs(i - 3) + 0.05 * Math.cos(8 * t + 4 * i);
           flame.scale.set(0.095, h, 0.085);
-          flame.position.y = (seat ? 0.17 : 0.15) + h;
+          flame.position.y = 0.18 + h;
         });
+      }
+    });
+
+    // Update all bespoke course links frame-locked to both platform bobbing and counter position!
+    // Dim Optics L0's static prism conduit while the player actively turns L0's mirror away from prism alignment.
+    const opticsL0AimingAway = island === 'optics' && rigTier === 0 && !showResult &&
+      Math.abs(setting * Math.PI / 2 - OPTICS_MIRROR_AIM_RAD) > 0.045;
+    links.forEach((link, i) => {
+      if (link) {
+        const baseY = typeof link.userData.baseY === 'number' ? link.userData.baseY : tierPosition(i).y;
+        link.position.y = baseY + clusterBob(t, clusters[i]);
+        updateCourseLink(
+          link,
+          i === syncedLinkTier ? syncedLinkU : 0,
+          i === syncedLinkTier && syncedLinkActive,
+          t,
+          i === 0 && opticsL0AimingAway,
+        );
       }
     });
 

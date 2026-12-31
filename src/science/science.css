@@ -200,22 +200,17 @@
 .sa-jump { animation: sa-leap .55s ease-in-out }
 @keyframes sa-leap { 50% { transform: translateY(-90%) rotate(-16deg) } }
 .sa-token {
-  position: absolute; display: block; width: 7%; aspect-ratio: 1.35;
+  position: absolute; display: block; width: 7%; aspect-ratio: 100 / 76;
   transform: translate(-50%,-50%); pointer-events: none;
-  background: linear-gradient(95deg,#b6670d,#ffd450 9%,#e49312 76%,#ad5a09);
-  border-radius: 15%; box-shadow: 0 3px 6px #3c21075c,0 0 14px #ffd4327a;
+  background: transparent;
 }
-.sa-token > i {
-  position: absolute; inset: -2% 1% 25%; border-radius: 14%; transform: perspective(75px) rotateX(19deg);
-  background: linear-gradient(155deg,#fffb94,#ffce16 65%,#ffdb3a);
-  box-shadow: inset 0 0 0 1px #fff5ae; z-index: 1;
-}
-.sa-token > i:before {
-  content: ''; position: absolute; inset: 26%; background: linear-gradient(#b76e08,#ffcd16 47%,#ffd117);
-  border-radius: 9%; box-shadow: 0 1px #fffbc0, inset 1px 0 #c97b15;
+.sa-token-svg {
+  position: relative; display: block; width: 100%; height: 100%; z-index: 1;
+  overflow: visible;
+  filter: drop-shadow(0 3px 4px rgba(32, 16, 2, 0.52)) drop-shadow(0 0 8px rgba(255, 212, 50, 0.52));
 }
 .sa-fire { display: none }
-[data-flame=true] .sa-fire { display: block; position: absolute; inset: -95% 7% 15%; filter: drop-shadow(0 -2px 6px #fc4400) }
+[data-flame=true] .sa-fire { display: block; position: absolute; inset: -102% 10% 68%; filter: drop-shadow(0 -2px 6px #fc4400) }
 .sa-fire b { position: absolute; inset: 5% 20% 0; border-radius: 95% 0 70% 35%; transform: rotate(-25deg);
   background: linear-gradient(150deg,#ff5619 25%,#ffb200 55%,#fff691 80%); animation: sa-lick .52s ease-in-out infinite alternate;
 }

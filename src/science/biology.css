@@ -155,7 +155,7 @@
   position: absolute;
   inset: -52% -35%;
   border-radius: 50%;
-  background: radial-gradient(ellipse, #ffda69b5, transparent 70%);
+  background: radial-gradient(ellipse, transparent 22%, #ffda6988 46%, transparent 72%);
   animation: bio-spark 1.8s ease-in-out infinite alternate;
 }
 .bio-drive {

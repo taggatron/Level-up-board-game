@@ -28,13 +28,10 @@ import {
   Sparkles,
   BookOpen,
   User as UserIcon,
-  Star,
-  Lock,
-  Check,
-  Palette,
 } from 'lucide-react';
 import { GameScene, preloadGameSceneAssets, type ScenePhase } from './GameScene';
 import { AboutPrivacyModal } from './components/AboutPrivacyModal';
+import { BoardStyleShowcase } from './components/BoardStyleShowcase';
 import {
   APP_VERSION,
   hideNativeSplashScreen,
@@ -72,10 +69,7 @@ import {
 } from './game/localGameEngine';
 import {
   awardRewardPoints,
-  BOARD_THEMES,
   getBoardThemeDef,
-  getNextLockedBoard,
-  isBoardUnlocked,
   loadPlayerRewards,
   resetPlayerRewards,
   REWARD_POINTS,
@@ -704,8 +698,13 @@ export default function App() {
       {/* Safe-Area Header */}
       <header className="safe-area-header bg-white border-b-4 border-[#FF6B6B] flex items-center justify-between gap-2 z-10 relative shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 sm:w-11 sm:h-11 bg-[#4ECDC4] rounded-xl border-2 border-[#2C3E50] flex items-center justify-center shadow-[3px_3px_0px_#2C3E50] shrink-0">
-            <span className="font-display text-white font-bold text-lg sm:text-2xl">T</span>
+          <div className="w-9 h-9 sm:w-11 sm:h-11 bg-[#1A252F] rounded-xl border-2 border-[#2C3E50] overflow-hidden shadow-[3px_3px_0px_#2C3E50] shrink-0">
+            <img
+              src="./favicon.png"
+              alt="Tiered Tactics icon"
+              draggable={false}
+              className="w-full h-full object-cover block scale-[1.04]"
+            />
           </div>
           <div className="min-w-0">
             <h1 className="font-display text-lg sm:text-2xl font-bold text-[#2C3E50] tracking-tight truncate leading-none">
@@ -954,115 +953,11 @@ export default function App() {
         </section>
 
         {/* 3D Board Styles & Points Rewards */}
-        {(() => {
-          const nextLocked = getNextLockedBoard(rewards.points);
-          const progressPct = nextLocked
-            ? Math.min(100, Math.round((rewards.points / nextLocked.unlockPoints) * 100))
-            : 100;
-          return (
-            <section
-              id="board-rewards-section"
-              className="bg-white rounded-3xl border-4 border-[#2C3E50] p-4 sm:p-5 shadow-[5px_5px_0px_#FFE66D]"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <div className="flex items-center gap-2">
-                  <Palette className="w-4 h-4 text-[#4ECDC4]" />
-                  <h3 className="font-display text-base sm:text-lg font-bold text-[#2C3E50]">
-                    3D Board Styles &amp; Rewards
-                  </h3>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FFE66D]/50 border-2 border-[#2C3E50] text-[11px] font-black text-[#2C3E50]">
-                    <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-600" />
-                    <span>{rewards.points} pts</span>
-                  </span>
-                  <span className="text-[11px] font-bold text-slate-500 hidden sm:inline">
-                    {nextLocked
-                      ? `${nextLocked.unlockPoints - rewards.points} pts to ${nextLocked.name}`
-                      : 'All 4 Boards Unlocked!'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="w-full h-2 rounded-full bg-slate-100 border border-slate-200 overflow-hidden mb-3.5">
-                <div
-                  className="h-full bg-gradient-to-r from-[#4ECDC4] to-[#FFE66D] transition-all duration-500"
-                  style={{ width: `${progressPct}%` }}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {BOARD_THEMES.map((def) => {
-                  const unlocked = isBoardUnlocked(def.id, rewards.points);
-                  const active = rewards.selectedBoard === def.id;
-                  return (
-                    <button
-                      key={def.id}
-                      id={`btn-board-${def.id}`}
-                      type="button"
-                      disabled={!unlocked}
-                      onClick={() => {
-                        if (!unlocked) return;
-                        triggerHapticImpact('light');
-                        handleSelectBoardTheme(def.id);
-                      }}
-                      className={`text-left rounded-2xl border-2 p-2.5 transition-all flex flex-col gap-2 ${
-                        active
-                          ? 'bg-[#FFE66D]/30 border-[#2C3E50] shadow-[3px_3px_0px_#2C3E50] -translate-y-0.5'
-                          : unlocked
-                            ? 'bg-[#FFF9F2] border-slate-200 hover:border-[#2C3E50]/60'
-                            : 'bg-slate-50 border-slate-200 opacity-65 cursor-not-allowed'
-                      }`}
-                    >
-                      <div
-                        className="w-full h-14 rounded-xl border border-[#2C3E50]/20 relative overflow-hidden flex items-center justify-center"
-                        style={{ background: def.swatchBg }}
-                      >
-                        <div
-                          className="w-12 h-5 rounded-md border border-white/40 shadow-md -rotate-6 flex items-center justify-center"
-                          style={{ backgroundColor: def.swatchSurface }}
-                        >
-                          <span
-                            className="w-3 h-3 rounded-sm"
-                            style={{ backgroundColor: def.swatchAccent }}
-                          />
-                        </div>
-                        {!unlocked && (
-                          <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 rounded-full bg-[#2C3E50]/85 text-white px-1.5 py-0.5 text-[9px] font-black">
-                            <Lock className="w-2.5 h-2.5" />
-                            {def.unlockPoints}
-                          </span>
-                        )}
-                      </div>
-                      <div>
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-black text-xs text-[#2C3E50] truncate">
-                            {def.name}
-                          </span>
-                          {active && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
-                        </div>
-                        <p className="text-[10px] text-slate-600 font-medium line-clamp-1 mt-0.5">
-                          {def.subtitle}
-                        </p>
-                      </div>
-                      <span
-                        className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full w-fit ${
-                          active
-                            ? 'bg-[#2C3E50] text-[#FFE66D]'
-                            : unlocked
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-slate-200 text-slate-600'
-                        }`}
-                      >
-                        {active ? 'Active' : unlocked ? 'Unlocked' : `${def.unlockPoints} pts`}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          );
-        })()}
+        <BoardStyleShowcase
+          points={rewards.points}
+          selectedBoard={rewards.selectedBoard}
+          onSelectBoardTheme={handleSelectBoardTheme}
+        />
 
         {/* Optional Online Multiplayer Panel */}
         {showOnlinePanel && (

@@ -315,6 +315,20 @@ try {
     for (const id of ['physics', 'biology', 'optics']) {
       await tap('#island-' + id);
       await page.locator('.sa-art').evaluate(image => image.decode());
+      const hollowCheck = await page.evaluate(() => {
+        const tokens = Array.from(document.querySelectorAll('.sa-token'));
+        return tokens.map((el) => {
+          const style = getComputedStyle(el);
+          const svg = el.querySelector('svg.sa-token-svg');
+          const evenOddPaths = svg ? svg.querySelectorAll('path[fill-rule="evenodd"]').length : 0;
+          return { bg: style.backgroundColor, bgImg: style.backgroundImage, evenOddPaths };
+        });
+      });
+      assert.ok(hollowCheck.length >= 1, `${id}: expected at least one 2D practice counter (.sa-token)`);
+      for (const tok of hollowCheck) {
+        assert.equal(tok.bgImg, 'none', `${id}: .sa-token must not have a solid filled CSS gradient background`);
+        assert.ok(tok.evenOddPaths >= 2, `${id}: .sa-token must render a hollow evenodd SVG frame`);
+      }
       await tap('.sa-hint');
       await page.locator('.sa-hint-copy').waitFor();
       await tap('.sa-header button');
@@ -326,6 +340,22 @@ try {
     await page.locator('.chem-jar').nth(1).tap();
     await tap('.sa-power:enabled');
     await tap('.sa-next');
+    const fireHoleCheck = await page.evaluate(() => {
+      const tok = document.querySelector('.chem-moving .sa-token');
+      const fire = tok?.querySelector('.sa-fire');
+      if (!tok || !fire) return null;
+      const tr = tok.getBoundingClientRect();
+      const fr = fire.getBoundingClientRect();
+      return {
+        fireDisplay: getComputedStyle(fire).display,
+        fireBottomFrac: (fr.bottom - tr.top) / Math.max(1, tr.height),
+      };
+    });
+    assert.ok(fireHoleCheck && fireHoleCheck.fireDisplay === 'block', 'Chemistry Set on Fire must render active flames');
+    assert.ok(
+      fireHoleCheck.fireBottomFrac <= 0.36,
+      `Chemistry .sa-fire must stay above the hollow center hole (got bottomFrac=${fireHoleCheck.fireBottomFrac.toFixed(3)})`,
+    );
     await tap('.chem-control');
     await page.locator('.sa-next').waitFor();
     assert.equal((await state()).level, 3);
@@ -386,6 +416,25 @@ try {
         `${label} (idle): board (${idleMetrics.boardTopPx.toFixed(0)}..${idleMetrics.boardBottomPx.toFixed(0)}) must clear HUD (${idleMetrics.hudBottomPx.toFixed(0)}) & READY pill (${idleMetrics.readyTopPx.toFixed(0)})`,
       );
       assert.equal(idleMetrics.overflow, false, `${label}: horizontal overflow in Science Ascent`);
+      // Verify HUD counter chips are hollow outline SVGs (no center fill) and not displaced by .race-avatar flame rules
+      const chipMetrics = await p.evaluate(() =>
+        Array.from(document.querySelectorAll('.race-hud-chip .race-chip')).map((chip) => {
+          const svg = chip.querySelector('svg');
+          const shape = svg?.querySelector('rect, polygon');
+          return {
+            bgImg: getComputedStyle(chip).backgroundImage,
+            svgPos: svg ? getComputedStyle(svg).position : null,
+            shapeFill: shape ? getComputedStyle(shape).fill : null,
+            shapeStroke: shape ? getComputedStyle(shape).stroke : null,
+          };
+        }),
+      );
+      assert.equal(chipMetrics.length, 2, `${label}: expected 2 HUD counter chips`);
+      for (const cm of chipMetrics) {
+        assert.equal(cm.bgImg, 'none', `${label}: .race-chip must not use a solid filled background`);
+        assert.equal(cm.svgPos, 'static', `${label}: .race-chip svg must not be displaced by flame positioning`);
+        assert.equal(cm.shapeFill, 'none', `${label}: .race-chip shape must have hollow fill: none`);
+      }
       // Inputs must be hidden until user taps READY
       assert.equal(await p.locator('.race-dock').count(), 0, `${label}: inputs should stay hidden before tapping READY`);
 
@@ -595,6 +644,343 @@ try {
     );
     assert.deepEqual(errors, [], `Console/page errors during Summit Victory: ${errors.join(' | ')}`);
     await context.close();
+  });
+
+  await check('3D Board Styles & Rewards: rotatable miniature 3D boards (unlocked & locked), tap vs drag, coalesced rendering, context-loss/fallback, reduced motion & responsive carousel', async () => {
+    // A. Desktop (1280x900): 4-column grid, all 4 3D canvases render non-blank frames, drag rotates unlocked & locked boards without falsely selecting, coalesces burst pointermoves, and quick-tap selects unlocked board
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await ctx.newPage();
+      await page.addInitScript(() => {
+        window.__webglContexts = [];
+        window.__drawImageCalls = 0;
+        const origGetCtx = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+          const res = origGetCtx.call(this, type, ...args);
+          if (res && (type === 'webgl' || type === 'webgl2')) {
+            window.__webglContexts.push(res);
+          }
+          return res;
+        };
+        const origDraw = CanvasRenderingContext2D.prototype.drawImage;
+        CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+          window.__drawImageCalls++;
+          return origDraw.apply(this, args);
+        };
+      });
+      const errors = [];
+      const externalRequests = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+      page.on('request', (req) => {
+        const url = req.url();
+        if (!url.startsWith(baseUrl) && !url.startsWith('data:') && !url.startsWith('blob:')) {
+          externalRequests.push(url);
+        }
+      });
+
+      await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+      await page.locator('#board-rewards-section').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(450);
+
+      const desktopStats = await page.evaluate(() => {
+        const out = {};
+        for (const el of document.querySelectorAll('[data-board-preview]')) {
+          const id = el.getAttribute('data-board-preview');
+          const canvas = el.querySelector('canvas');
+          const ctx2d = canvas ? canvas.getContext('2d') : null;
+          let opaquePixels = 0;
+          if (canvas && ctx2d && canvas.width > 0 && canvas.height > 0) {
+            const data = ctx2d.getImageData(0, 0, canvas.width, canvas.height).data;
+            for (let i = 3; i < data.length; i += 4) if (data[i] > 16) opaquePixels++;
+          }
+          out[id] = {
+            w: canvas ? canvas.width : 0,
+            h: canvas ? canvas.height : 0,
+            opaquePixels,
+            yaw: el.getAttribute('data-yaw'),
+          };
+        }
+        const controls = document.getElementById('board-carousel-controls');
+        return {
+          out,
+          controlsHidden: controls ? getComputedStyle(controls).display === 'none' : false,
+          overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        };
+      });
+
+      assert.equal(desktopStats.overflowX, false, 'Desktop Home screen must have zero horizontal overflow');
+      assert.equal(desktopStats.controlsHidden, true, 'Desktop wide layout should hide mobile carousel arrows/dots');
+      for (const id of ['sunlit_wood', 'classic_wood', 'toybox_bright', 'obsidian_glass']) {
+        assert.ok(desktopStats.out[id]?.w > 80 && desktopStats.out[id]?.h > 60, `Desktop 3D preview ${id} canvas must have valid dimensions`);
+        assert.ok(desktopStats.out[id]?.opaquePixels > 500, `Desktop 3D preview ${id} must render non-blank 3D pixels`);
+      }
+
+      // Drag unlocked classic_wood >= 60px -> must rotate 3D board WITHOUT selecting classic_wood
+      const walnutPreview = page.locator('[data-board-preview="classic_wood"]');
+      const yawBefore = Number(await walnutPreview.getAttribute('data-yaw'));
+      const box = await walnutPreview.boundingBox();
+      await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.5);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.85, box.y + box.height * 0.35, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(120);
+      const yawAfter = Number(await walnutPreview.getAttribute('data-yaw'));
+      assert.ok(Math.abs(yawAfter - yawBefore) > 0.25, `Dragging classic_wood should rotate 3D yaw (${yawBefore} -> ${yawAfter})`);
+      const stateAfterDrag = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+      assert.equal(stateAfterDrag.selectedBoard, 'sunlit_wood', 'Dragging a 3D preview must not accidentally switch active board');
+
+      // Rapid burst of 20 pointermoves inside one frame must coalesce to zero synchronous blits (rendered on RAF)
+      const syncBlits = await page.evaluate(({ x, y }) => {
+        const el = document.querySelector('[data-board-preview="sunlit_wood"]');
+        window.__drawImageCalls = 0;
+        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 21, button: 0, clientX: x, clientY: y }));
+        for (let i = 1; i <= 20; i++) {
+          el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 21, clientX: x + i * 3, clientY: y }));
+        }
+        el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 21, clientX: x + 60, clientY: y }));
+        return window.__drawImageCalls;
+      }, { x: box.x + 15, y: box.y + 40 });
+      assert.equal(syncBlits, 0, `Rapid pointermove burst must coalesce onto RAF instead of blitting synchronously (${syncBlits})`);
+
+      // Quick-tap (< 6px) directly on unlocked classic_wood 3D preview selects classic_wood
+      await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+      await page.waitForTimeout(80);
+      const stateAfterQuickTap = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+      assert.equal(stateAfterQuickTap.selectedBoard, 'classic_wood', 'Quick-tapping unlocked 3D preview should select classic_wood');
+
+      // Drag locked obsidian_glass -> must still rotate smoothly while keeping select button disabled
+      const obsPreview = page.locator('[data-board-preview="obsidian_glass"]');
+      const obsYawBefore = Number(await obsPreview.getAttribute('data-yaw'));
+      const obsBox = await obsPreview.boundingBox();
+      await page.mouse.move(obsBox.x + obsBox.width * 0.25, obsBox.y + obsBox.height * 0.5);
+      await page.mouse.down();
+      await page.mouse.move(obsBox.x + obsBox.width * 0.8, obsBox.y + obsBox.height * 0.4, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(120);
+      const obsYawAfter = Number(await obsPreview.getAttribute('data-yaw'));
+      assert.ok(Math.abs(obsYawAfter - obsYawBefore) > 0.25, 'Locked 3D board previews must remain rotatable for inspection');
+      assert.equal(await page.locator('#btn-board-obsidian_glass').isDisabled(), true, 'Locked board select button must remain disabled');
+
+      // Keyboard ArrowRight rotates and clicking sunlit_wood button selects back to sunlit_wood
+      await obsPreview.focus();
+      const kbBefore = Number(await obsPreview.getAttribute('data-yaw'));
+      await page.keyboard.press('ArrowRight');
+      const kbAfter = Number(await obsPreview.getAttribute('data-yaw'));
+      assert.notEqual(kbAfter, kbBefore, 'Keyboard ArrowRight should rotate focused 3D board preview');
+
+      await page.locator('#btn-board-sunlit_wood').click();
+      const stateAfterSelect = JSON.parse(await page.evaluate(() => window.render_game_to_text()));
+      assert.equal(stateAfterSelect.selectedBoard, 'sunlit_wood', 'Clicking unlocked board button should select sunlit_wood');
+
+      // WebGL Context Loss & Restore: losing context must preserve non-blank 2D snapshots (never wipe to 0 pixels) and restore cleanly
+      const opaqueCounts = () => page.evaluate(() => {
+        const out = {};
+        for (const el of document.querySelectorAll('[data-board-preview]')) {
+          const id = el.getAttribute('data-board-preview');
+          const c = el.querySelector('canvas');
+          let n = 0;
+          if (c && c.width > 0) {
+            const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+            for (let i = 3; i < d.length; i += 4) if (d[i] > 16) n++;
+          }
+          out[id] = n;
+        }
+        return out;
+      });
+      await page.evaluate(() => {
+        const gl = window.__webglContexts[0];
+        const ext = gl && gl.getExtension('WEBGL_lose_context');
+        window.__loseExt = ext;
+        ext && ext.loseContext();
+      });
+      await page.waitForTimeout(300);
+      const duringLoss = await opaqueCounts();
+      for (const id of ['sunlit_wood', 'classic_wood', 'toybox_bright', 'obsidian_glass']) {
+        assert.ok(duringLoss[id] > 500, `WebGL context loss must preserve rendered 3D preview for ${id} (got ${duringLoss[id]} opaque px)`);
+      }
+      await page.evaluate(() => { window.__loseExt && window.__loseExt.restoreContext(); });
+      await page.waitForTimeout(350);
+      const afterRestore = await opaqueCounts();
+      for (const id of ['sunlit_wood', 'classic_wood', 'toybox_bright', 'obsidian_glass']) {
+        assert.ok(afterRestore[id] > 500, `WebGL context restore must render ${id} cleanly (got ${afterRestore[id]} opaque px)`);
+      }
+
+      assert.deepEqual(externalRequests, [], `Unexpected external requests on 3D Board Showcase: ${externalRequests.join(', ')}`);
+      assert.deepEqual(errors, [], `Desktop 3D Board Showcase errors: ${errors.join(' | ')}`);
+      await ctx.close();
+    }
+
+    // B. WebGL Unavailable Fallback: renders 2D swatches cleanly with ZERO console/page errors
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await ctx.newPage();
+      await page.addInitScript(() => {
+        const orig = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+          if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') return null;
+          return orig.call(this, type, ...args);
+        };
+      });
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+
+      await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(200);
+      const fallbackCount = await page.locator('[data-board-fallback]').count();
+      assert.equal(fallbackCount, 4, `Expected 4 graceful 2D fallback swatches when WebGL is unavailable, got ${fallbackCount}`);
+      assert.deepEqual(errors, [], `WebGL unavailable fallback must produce zero console errors: ${errors.join(' | ')}`);
+      await ctx.close();
+    }
+
+    // C. prefers-reduced-motion: reduce -> 0 idle RAFs and instant carousel scroll (no smooth scroll override)
+    {
+      const ctx = await browser.newContext({
+        viewport: { width: 393, height: 852 },
+        hasTouch: true,
+        isMobile: true,
+        reducedMotion: 'reduce',
+        userAgent: IPHONE_UA,
+      });
+      const page = await ctx.newPage();
+      await page.addInitScript(() => {
+        window.__rafCount = 0;
+        const origRaf = window.requestAnimationFrame;
+        window.requestAnimationFrame = function (cb) {
+          window.__rafCount++;
+          return origRaf.call(this, cb);
+        };
+      });
+      await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+      await page.locator('#board-rewards-section').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+      const rafStart = await page.evaluate(() => window.__rafCount);
+      await page.waitForTimeout(600);
+      const rafEnd = await page.evaluate(() => window.__rafCount);
+      const scrollBehavior = await page.evaluate(() =>
+        getComputedStyle(document.getElementById('board-styles-carousel')).scrollBehavior,
+      );
+      assert.equal(rafEnd - rafStart, 0, `prefers-reduced-motion must run 0 idle RAFs (got ${rafEnd - rafStart})`);
+      assert.notEqual(scrollBehavior, 'smooth', 'prefers-reduced-motion must disable CSS scroll-behavior: smooth on carousel');
+      await ctx.close();
+    }
+
+    // D. Narrow / Mobile / Tablet Carousels (iPhone Portrait 393, iPad Slide Over 320, iPad Portrait 768, iPhone Landscape 852):
+    // Verify zero page overflow, ALL 4 slides reachable with strictly increasing scrollLeft, touch-drag + multi-touch safety, and WebGL disposal/remount
+    for (const [label, viewport, insets, ua, testLifecycle] of [
+      ['iPhone Portrait 393', { width: 393, height: 852 }, { top: 59, right: 0, bottom: 34, left: 0 }, IPHONE_UA, true],
+      ['iPad Slide Over 320', { width: 320, height: 1024 }, { top: 24, right: 0, bottom: 20, left: 0 }, IPAD_UA, true],
+      ['iPad Portrait 768', { width: 768, height: 1024 }, { top: 24, right: 0, bottom: 20, left: 0 }, IPAD_UA, false],
+      ['iPhone Landscape 852', { width: 852, height: 393 }, { top: 0, right: 59, bottom: 21, left: 59 }, IPHONE_UA, false],
+    ]) {
+      const ctx = await createMobileContext(viewport, insets, ua);
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+
+      await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+      await page.locator('#board-rewards-section').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(350);
+
+      const m = await page.evaluate(() => {
+        const car = document.getElementById('board-styles-carousel');
+        const ctrl = document.getElementById('board-carousel-controls');
+        const stage = document.querySelector('[data-board-preview="sunlit_wood"]');
+        return {
+          overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+          scrollWidth: car ? car.scrollWidth : 0,
+          clientWidth: car ? car.clientWidth : 0,
+          controlsVisible: ctrl ? getComputedStyle(ctrl).display !== 'none' : false,
+          touchAction: stage ? getComputedStyle(stage).touchAction : '',
+        };
+      });
+      assert.equal(m.overflowX, false, `${label}: horizontal page overflow with board carousel`);
+      assert.ok(m.scrollWidth > m.clientWidth + 100, `${label}: carousel must be horizontally scrollable (${m.scrollWidth} vs ${m.clientWidth})`);
+      assert.equal(m.controlsVisible, true, `${label}: mobile carousel navigation controls must be visible`);
+      assert.equal(m.touchAction, 'pan-y', `${label}: 3D preview should allow vertical page scroll (pan-y) while capturing horizontal spin`);
+      assert.equal(await page.locator('#btn-board-carousel-prev').isDisabled(), true, `${label}: Prev should be disabled on first slide`);
+
+      // Step through ALL slides 0 -> 1 -> 2 -> 3 and verify strictly increasing scrollLeft & synced active dot
+      const expectedSlideNames = ['Boutique Tabletop', 'Evening Walnut', 'Crisp Toybox', 'Neo-Lounge Glass'];
+      let prevScrollLeft = 0;
+      for (let targetIdx = 1; targetIdx <= 3; targetIdx++) {
+        await page.locator('#btn-board-carousel-next').click();
+        await page.waitForFunction(
+          (minScroll) => {
+            const c = document.getElementById('board-styles-carousel');
+            return c && c.scrollLeft > minScroll + 20;
+          },
+          prevScrollLeft,
+          { timeout: 3000 },
+        );
+        // Wait for scroll animation to settle (scrollLeft unchanged across 120ms)
+        await page.waitForFunction(
+          () => {
+            const c = document.getElementById('board-styles-carousel');
+            if (!c) return false;
+            const cur = Math.round(c.scrollLeft);
+            if (window.__lastCarouselSL === cur) return true;
+            window.__lastCarouselSL = cur;
+            return false;
+          },
+          undefined,
+          { polling: 120, timeout: 2500 },
+        );
+        const stepState = await page.evaluate(() => {
+          const c = document.getElementById('board-styles-carousel');
+          const activeDot = document.querySelector('#board-carousel-controls [aria-current="true"]');
+          return {
+            scrollLeft: c ? Math.round(c.scrollLeft) : 0,
+            activeLabel: activeDot ? activeDot.getAttribute('aria-label') : null,
+          };
+        });
+        assert.ok(
+          stepState.scrollLeft > prevScrollLeft + 20,
+          `${label}: slide ${targetIdx} must strictly advance scrollLeft (${prevScrollLeft} -> ${stepState.scrollLeft})`,
+        );
+        assert.equal(
+          stepState.activeLabel,
+          `View ${expectedSlideNames[targetIdx]}`,
+          `${label}: slide ${targetIdx} active dot mismatch (got ${stepState.activeLabel})`,
+        );
+        prevScrollLeft = stepState.scrollLeft;
+      }
+      assert.equal(await page.locator('#btn-board-carousel-next').isDisabled(), true, `${label}: Next should disable on last slide`);
+      assert.equal(await page.locator('#btn-board-carousel-prev').isDisabled(), false, `${label}: Prev should remain enabled on last slide`);
+
+      // Touch-drag + multi-touch safety on mobile preview
+      const touchCheck = await page.evaluate(() => {
+        const el = document.querySelector('[data-board-preview="obsidian_glass"]');
+        if (!el) return null;
+        const rect = el.getBoundingClientRect();
+        const before = Number(el.getAttribute('data-yaw'));
+        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 30, pointerType: 'touch', clientX: rect.left + 20, clientY: rect.top + 40 }));
+        // Secondary finger down must NOT hijack primary pointer
+        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 31, pointerType: 'touch', clientX: rect.left + 40, clientY: rect.top + 40 }));
+        el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 30, pointerType: 'touch', clientX: rect.left + 110, clientY: rect.top + 40 }));
+        const after = Number(el.getAttribute('data-yaw'));
+        el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 30, pointerType: 'touch', clientX: rect.left + 110, clientY: rect.top + 40 }));
+        return { before, after };
+      });
+      assert.ok(
+        touchCheck && Math.abs(touchCheck.after - touchCheck.before) > 0.25,
+        `${label}: touch drag must rotate 3D board even if a second finger touches (${JSON.stringify(touchCheck)})`,
+      );
+
+      if (testLifecycle) {
+        // Enter game and return to Home to verify clean WebGL disposal & remount with zero errors
+        await page.locator('#btn-play-solo').click();
+        await page.locator('#btn-start-turn').waitFor({ state: 'visible' });
+        await page.locator('#btn-hud-leave').click();
+        await page.locator('#board-rewards-section').waitFor({ state: 'visible' });
+        await page.waitForTimeout(300);
+      }
+
+      assert.deepEqual(errors, [], `${label}: console/page errors: ${errors.join(' | ')}`);
+      await ctx.close();
+    }
   });
 
   console.log(`\nMobile UI verification: ${passed} passed, 0 failed.`);

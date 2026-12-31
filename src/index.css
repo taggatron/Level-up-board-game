@@ -126,6 +126,17 @@
   overscroll-behavior-y: contain;
 }
 
+.board-carousel-track {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.board-carousel-track::-webkit-scrollbar {
+  display: none;
+}
+
 @layer base {
   html,
   body,

@@ -13,7 +13,7 @@ import {
   type RaceAction, type RaceMove, type RaceState, type Seat, type Power,
 } from './raceEngine';
 import { OnlineRace } from './OnlineRace';
-import { mountBoard, type BoardFrame } from './scene';
+import { mountBoard, TRANSITION_DURATION_MS, type BoardFrame } from './scene';
 import './race.css';
 
 export type RaceMode = 'pass' | 'bot' | 'online';
@@ -61,6 +61,16 @@ export default function Race(props: Props) {
   </div>;
 }
 
+function RaceChip({ seat }: { seat: Seat }) {
+  return <span className={'race-chip seat-' + seat} aria-hidden="true">
+    <svg viewBox="0 0 16 16" fill="none">
+      {seat === 0
+        ? <rect x="2.5" y="2.5" width="11" height="11" rx="2.2" stroke="#fde047" strokeWidth="2.8" />
+        : <polygon points="8,2.2 14.2,13.4 1.8,13.4" stroke="#ff6b6b" strokeWidth="2.6" strokeLinejoin="round" />}
+    </svg>
+  </span>;
+}
+
 function Board({ frame }: { frame: BoardFrame }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const live = useRef(frame);
@@ -80,7 +90,7 @@ function Board({ frame }: { frame: BoardFrame }) {
     <p>3D unavailable · Compact course</p>
     {Array.from({ length: SUMMIT + 1 }, (_, i) => SUMMIT - i).map(n =>
       <div key={n}>L{n} · {n === SUMMIT ? 'Summit' : puzzleAt(state, 0, n).title}
-        {state.board.map((tier, i) => tier === n && <span key={i} className={'race-chip seat-' + i} />)}</div>)}
+        {state.board.map((tier, i) => tier === n && <RaceChip key={i} seat={i as Seat} />)}</div>)}
   </div> : <canvas className="race-canvas" ref={canvas}
     aria-label={`3D space course with ${SUMMIT + 1} diagonal tiers. Yellow on L${state.board[0]}, Red on L${state.board[1]}. Drag space to orbit.`} />;
 }
@@ -90,7 +100,7 @@ function PlayerChip({ state, seat, mode, own }: { state: RaceState; seat: Seat; 
   const name = mode === 'bot' && seat === 1 ? 'Bot' : own === seat ? 'You' : PLAYER[seat];
   return <div className={'race-hud-chip seat-' + seat} data-active={active}>
     <span className="race-avatar">
-      <span className={'race-chip seat-' + seat} />
+      <RaceChip seat={seat} />
       {state.burning[seat] && <Flame size={12} aria-label="On fire" />}
     </span>
     <span className="race-hud-name">{name}</span>
@@ -209,7 +219,7 @@ function Match({ state, mode, seat, muted, toggleMute, onLeave, submit, restart,
     setAnsweringAt(null);
     if (!reduced) {
       setAnimatingTurn(turnCount);
-      const timer = window.setTimeout(() => setAnimatingTurn(curr => (curr === turnCount ? null : curr)), 1080);
+      const timer = window.setTimeout(() => setAnimatingTurn(curr => (curr === turnCount ? null : curr)), TRANSITION_DURATION_MS);
       return () => clearTimeout(timer);
     }
     setAnimatingTurn(null);
@@ -381,7 +391,7 @@ function Match({ state, mode, seat, muted, toggleMute, onLeave, submit, restart,
           aria-label={`${q.title} puzzle`}>
           <div className="race-dock-head">
             <span className={'race-kicker seat-' + turn}>
-              <span className={'race-chip seat-' + turn} />
+              <RaceChip seat={turn} />
               <strong>{q.title}</strong>
               <span className="race-round"><Flag size={11} /> L{tier + 1}/{SUMMIT}</span>
             </span>
@@ -445,7 +455,7 @@ function Match({ state, mode, seat, muted, toggleMute, onLeave, submit, restart,
         <section className="race-result-card" role="status" aria-live="polite">
           <div className="race-result-copy">
             <span className={'race-kicker seat-' + last.actor}>
-              <span className={'race-chip seat-' + last.actor} />
+              <RaceChip seat={last.actor} />
               {label} · {q.title}
             </span>
             <h2>{won ? <><Trophy size={20} />{label} wins!</> : resultLine(last, state)}</h2>
